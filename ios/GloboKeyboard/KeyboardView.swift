@@ -18,6 +18,8 @@ final class KeyboardView: UIView {
     var onLanguage: (() -> Void)?
     /// Escribir un espacio o lo que diga la tecla de retorno.
     var onType: ((String) -> Void)?
+    /// Mover el cursor al mantener pulsada la barra espaciadora y arrastrar.
+    var onMoveCursor: ((Int) -> Void)?
 
     /// Lo engancha el controlador a `handleInputModeList`: nunca se queda sin salida.
     let globeButton = GloboKeyButton(frame: .zero)
@@ -42,6 +44,13 @@ final class KeyboardView: UIView {
     private var mainWidth: NSLayoutConstraint!
     private var deleteDelay: Timer?
     private var deleteRepeat: Timer?
+    private var trackpadActive = false
+    private var trackpadLastX: CGFloat = 0
+    private var trackpadResidual: CGFloat = 0
+    private let trackpadFeedback = UIImpactFeedbackGenerator(style: .light)
+    private let trackpadStepFeedback = UISelectionFeedbackGenerator()
+    /// Puntos de arrastre horizontal necesarios para mover el cursor un carácter.
+    private let trackpadStep: CGFloat = 10
     private var palette = GloboPalette(isDark: false)
     private var lastState: GloboState = .idle
     private var lastStatus = ""
@@ -197,6 +206,11 @@ final class KeyboardView: UIView {
         style(spaceButton, kind: .letter, label: "Espacio")
         spaceButton.title = "espacio"
         spaceButton.titleFont = .systemFont(ofSize: 15)
+        spaceButton.accessibilityHint = "Mantén pulsado y arrastra para mover el cursor."
+        let trackpad = UILongPressGestureRecognizer(target: self, action: #selector(handleSpaceTrackpad(_:)))
+        trackpad.minimumPressDuration = 0.35
+        trackpad.allowableMovement = 12
+        spaceButton.addGestureRecognizer(trackpad)
         style(returnButton, symbol: "return", kind: .function, label: "Salto de línea")
         style(globeButton, symbol: "globe", kind: .function, label: "Teclado siguiente")
         globeButton.accessibilityHint = "Pasa al teclado siguiente."
@@ -307,7 +321,53 @@ final class KeyboardView: UIView {
     }
 
     @objc private func spaceTapped() {
+        guard !trackpadActive else { return }
         onType?(" ")
+    }
+
+    /// Mantener pulsada la barra espaciadora activa el modo cursor, como en el teclado de Apple.
+    @objc private func handleSpaceTrackpad(_ gesture: UILongPressGestureRecognizer) {
+        let x = gesture.location(in: self).x
+        switch gesture.state {
+        case .began:
+            trackpadActive = true
+            trackpadLastX = x
+            trackpadResidual = 0
+            setTrackpadVisual(active: true)
+            trackpadFeedback.prepare()
+            trackpadFeedback.impactOccurred()
+            trackpadStepFeedback.prepare()
+        case .changed:
+            guard trackpadActive else { return }
+            trackpadResidual += x - trackpadLastX
+            trackpadLastX = x
+            let steps = Int((trackpadResidual / trackpadStep).rounded(.towardZero))
+            if steps != 0 {
+                trackpadResidual -= CGFloat(steps) * trackpadStep
+                onMoveCursor?(steps)
+                trackpadStepFeedback.selectionChanged()
+            }
+        case .ended, .cancelled, .failed:
+            endTrackpad()
+        default:
+            break
+        }
+    }
+
+    private func setTrackpadVisual(active: Bool) {
+        let dimmed: CGFloat = active ? 0.35 : 1
+        bar.alpha = dimmed
+        for key in [languageButton, deleteButton, returnButton, globeButton] {
+            key.alpha = key.isEnabled ? dimmed : 0.4
+        }
+        spaceButton.title = active ? "←  cursor  →" : "espacio"
+    }
+
+    func endTrackpad() {
+        guard trackpadActive else { return }
+        trackpadActive = false
+        trackpadResidual = 0
+        setTrackpadVisual(active: false)
     }
 
     @objc private func languageTapped() {

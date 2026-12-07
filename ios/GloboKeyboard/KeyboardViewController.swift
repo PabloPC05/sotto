@@ -83,6 +83,7 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         ui.stopDeleteRepeat()
+        ui.endTrackpad()
         // Aquí el proxy todavía escribe: la máquina pide INSERT_TEXT antes de tirar la captura.
         send(.disappear)
         stopDisplayLink()
@@ -124,6 +125,9 @@ final class KeyboardViewController: UIInputViewController {
         ui.onReturn = { [weak self] in self?.textDocumentProxy.insertText("\n") }
         ui.onLanguage = { [weak self] in self?.toggleLanguage() }
         ui.onType = { [weak self] text in self?.textDocumentProxy.insertText(text) }
+        ui.onMoveCursor = { [weak self] offset in
+            self?.textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
+        }
     }
 
     private func refresh() {
