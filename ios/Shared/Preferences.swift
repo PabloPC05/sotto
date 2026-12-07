@@ -1,0 +1,83 @@
+import Foundation
+
+/// Claves y valores por defecto de los ajustes compartidos (docs/SPEC.md).
+/// El teclado los lee en cada `viewWillAppear`; sin Acceso completo no ve el App Group
+/// y se queda con los valores por defecto.
+enum GloboPreferenceKey {
+    static let appGroup = "group.com.ppardocotos.globo"
+    static let language = "language"
+    static let autoStart = "autoStart"
+    static let returnAfterInsert = "returnAfterInsert"
+    static let silenceStopMs = "silenceStopMs"
+    static let spokenPunctuation = "spokenPunctuation"
+    static let microphoneAllowed = "microphoneAllowed"
+}
+
+struct GloboPreferences {
+    var language: String
+    var autoStart: Bool
+    var returnAfterInsert: Bool
+    var silenceStopMs: Int
+    var spokenPunctuation: Bool
+
+    static let standard = GloboPreferences(
+        language: "es-ES",
+        autoStart: true,
+        returnAfterInsert: true,
+        silenceStopMs: 0,
+        spokenPunctuation: true
+    )
+
+    var locale: Locale { Locale(identifier: language) }
+    /// El otro idioma de la pastilla ES/EN.
+    var otherLanguage: String { language == "en-US" ? "es-ES" : "en-US" }
+    var pill: String { language == "en-US" ? "EN" : "ES" }
+
+    static func load() -> GloboPreferences {
+        guard let defaults = UserDefaults(suiteName: GloboPreferenceKey.appGroup) else {
+            return .standard
+        }
+        var preferences = GloboPreferences.standard
+        if let language = defaults.string(forKey: GloboPreferenceKey.language) {
+            preferences.language = language
+        }
+        if defaults.object(forKey: GloboPreferenceKey.autoStart) != nil {
+            preferences.autoStart = defaults.bool(forKey: GloboPreferenceKey.autoStart)
+        }
+        if defaults.object(forKey: GloboPreferenceKey.returnAfterInsert) != nil {
+            preferences.returnAfterInsert = defaults.bool(forKey: GloboPreferenceKey.returnAfterInsert)
+        }
+        if defaults.object(forKey: GloboPreferenceKey.silenceStopMs) != nil {
+            preferences.silenceStopMs = defaults.integer(forKey: GloboPreferenceKey.silenceStopMs)
+        }
+        if defaults.object(forKey: GloboPreferenceKey.spokenPunctuation) != nil {
+            preferences.spokenPunctuation = defaults.bool(forKey: GloboPreferenceKey.spokenPunctuation)
+        }
+        return preferences
+    }
+
+    func save() {
+        guard let defaults = UserDefaults(suiteName: GloboPreferenceKey.appGroup) else { return }
+        defaults.set(language, forKey: GloboPreferenceKey.language)
+        defaults.set(autoStart, forKey: GloboPreferenceKey.autoStart)
+        defaults.set(returnAfterInsert, forKey: GloboPreferenceKey.returnAfterInsert)
+        defaults.set(silenceStopMs, forKey: GloboPreferenceKey.silenceStopMs)
+        defaults.set(spokenPunctuation, forKey: GloboPreferenceKey.spokenPunctuation)
+    }
+}
+
+/// Lo que el App Group guarda y no es un ajuste, así que `save()` no lo pisa.
+enum GloboSharedState {
+    /// La app lo pone a true al conceder el micrófono. Dentro de la extensión,
+    /// `AVCaptureDevice.authorizationStatus` y `recordPermission` devuelven lo que el proceso
+    /// leyó al abrirse: un teclado abierto antes de conceder el permiso seguiría diciendo que
+    /// no. Hex hace lo mismo con `app.microphoneAllowed`.
+    static var microphoneAllowed: Bool {
+        get { defaults?.bool(forKey: GloboPreferenceKey.microphoneAllowed) ?? false }
+        set { defaults?.set(newValue, forKey: GloboPreferenceKey.microphoneAllowed) }
+    }
+
+    private static var defaults: UserDefaults? {
+        UserDefaults(suiteName: GloboPreferenceKey.appGroup)
+    }
+}

@@ -81,18 +81,21 @@ Salida: lo que se inserta. Reglas, en este orden:
      (→ `.` + salto de línea), «punto final», «punto», «signo de interrogación» /
      «abrir interrogación» / «cerrar interrogación», «signo de exclamación» / «abrir
      exclamación» / «cerrar exclamación», «puntos suspensivos», «abrir comillas» /
-     «cerrar comillas», «abrir paréntesis» / «cerrar paréntesis», «guion», «nueva
-     línea», «nuevo párrafo».
+     «cerrar comillas», «abrir paréntesis» / «cerrar paréntesis», «guion bajo» (`_`),
+     «guion», «nueva línea», «nuevo párrafo». Un `?` o `!` dictado abre la frase con
+     `¿`/`¡` si no la abre ya.
    - Inglés: «comma», «period», «full stop», «question mark», «exclamation mark» /
      «exclamation point», «colon», «semicolon», «ellipsis», «open quote» / «close
-     quote», «open paren» / «close paren», «dash», «hyphen», «new line», «new paragraph».
+     quote», «open paren» / «close paren», «underscore» (`_`), «dash», «hyphen», «new line»,
+     «new paragraph».
    - Sin distinguir mayúsculas, y absorbiendo la coma o el punto que el reconocedor
      haya pegado al nombre («hola, coma, adiós» → «hola, adiós»; nunca «,,»).
    - Salvaguardas para no romper prosa: no se convierte si va detrás de un artículo,
      posesivo o demostrativo («el punto», «un punto», «mi coma», «the period», «a
      comma») ni si sigue «de»/«of» («punto de vista», «period of time»). «punto» y
      «period» solos solo se convierten al final del texto o seguidos de una palabra
-     que empiece en mayúscula.
+     que empiece en mayúscula Entre dos números («tres coma cinco», «3 punto 5») no se
+     convierte nada.
    - Tras convertir: sin espacio antes de `, . ; : ? ! … ) »` ni después de `( ¿ ¡ «`, un
      espacio después de `, ; :` y de los finales de frase si sigue texto, y mayúscula
      tras `. ? ! …` y tras un salto de línea.
@@ -232,6 +235,11 @@ SwiftUI, una sola pantalla con lista:
 | `returnAfterInsert` | Bool | true |
 | `silenceStopMs` | Int | 0 (no corta solo) |
 | `spokenPunctuation` | Bool | true |
+
+Además, `microphoneAllowed` (Bool), que no es un ajuste: la app lo pone a true al conceder
+el micrófono. Dentro de un teclado, `recordPermission` devuelve lo que el proceso leyó al
+abrirse, así que un teclado abierto antes de dar el permiso seguiría diciendo que no; el
+teclado acepta cualquiera de los dos (como hace hex).
 
 `max_duration_ms` fijo en 120000 y `no_speech_timeout_ms` en 8000 (si en 8 s no se oye
 nada, corta; con TRANSCRIPT_EMPTY la app dice «No te he oído»).

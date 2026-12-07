@@ -1,0 +1,110 @@
+import SwiftUI
+import UIKit
+
+/// Una sola pantalla: puesta en marcha, ajustes y un campo para probar el teclado.
+struct SetupView: View {
+    @StateObject private var settings = SettingsModel()
+    @StateObject private var setup = SetupModel()
+    @State private var testText = ""
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Puesta en marcha") {
+                    StepRow(
+                        done: setup.microphone,
+                        title: "Micrófono",
+                        detail: setup.microphone
+                            ? "Concedido."
+                            : "Globo necesita el micrófono para dictar. Nada de lo que digas sale del iPhone.",
+                        actionTitle: setup.microphone ? nil : "Permitir"
+                    ) {
+                        setup.requestMicrophone()
+                    }
+
+                    ForEach(SetupModel.languages, id: \.self) { language in
+                        StepRow(
+                            done: setup.state(of: language) == .installed,
+                            title: "Idioma: \(SetupModel.name(of: language))",
+                            detail: setup.detail(of: language),
+                            actionTitle: setup.canDownload(language) ? "Descargar" : nil
+                        ) {
+                            Task { await setup.download(language) }
+                        }
+                    }
+
+                    StepRow(
+                        done: false,
+                        title: "Teclado y Acceso completo",
+                        detail: "Ajustes › General › Teclado › Teclados › Añadir teclado › Globo, y activa «Permitir acceso completo».",
+                        actionTitle: "Abrir Ajustes"
+                    ) {
+                        openSettings()
+                    }
+                }
+
+                Section("Ajustes") {
+                    Picker("Idioma", selection: $settings.language) {
+                        Text("Español").tag("es-ES")
+                        Text("Inglés").tag("en-US")
+                    }
+                    .pickerStyle(.segmented)
+
+                    Toggle("Empezar a grabar al aparecer", isOn: $settings.autoStart)
+                    Toggle("Volver al teclado anterior al terminar", isOn: $settings.returnAfterInsert)
+
+                    Picker("Cortar solo tras un silencio", selection: $settings.silenceStopMs) {
+                        Text("No").tag(0)
+                        Text("1,5 s").tag(1500)
+                        Text("2,5 s").tag(2500)
+                    }
+
+                    Toggle("Puntuación hablada", isOn: $settings.spokenPunctuation)
+                }
+
+                Section("Prueba") {
+                    TextField("Escribe aquí y cambia al teclado Globo", text: $testText, axis: .vertical)
+                        .lineLimit(3...6)
+                        .textFieldStyle(.roundedBorder)
+                }
+            }
+            .navigationTitle("Globo")
+            .task {
+                await setup.refresh()
+            }
+        }
+    }
+
+    private func openSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        openURL(url)
+    }
+}
+
+/// Un paso de la puesta en marcha: marca verde si ya está y, si falta, un botón.
+private struct StepRow: View {
+    let done: Bool
+    let title: String
+    let detail: String
+    var actionTitle: String?
+    var action: () -> Void = {}
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: done ? "checkmark.circle.fill" : "circle")
+                .font(.title3)
+                .foregroundStyle(done ? Color.green : Color.secondary)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline)
+                Text(detail).font(.footnote).foregroundStyle(.secondary)
+                if let actionTitle {
+                    Button(actionTitle, action: action)
+                        .buttonStyle(.bordered)
+                        .padding(.top, 4)
+                }
+            }
+        }
+    }
+}
