@@ -140,28 +140,43 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
 
     // MARK: - Página
 
-    /// getUserMedia + AudioContext a 16 kHz; cada bloque de 1024 muestras va en base64.
+    /// getUserMedia + AudioContext, 16 kHz si se puede; cada bloque de 1024 muestras va en base64.
+    /// El contador `generation` tira lo que abra un arranque que ya no vale (parar y volver a
+    /// arrancar mientras `getUserMedia` sigue esperando), como en hex (MIT):
+    /// ios/HEXKeyboard/KeyboardWebCapture.swift.
     private static let page = """
     <!doctype html><meta charset="utf-8"><script>
-    let ctx = null, stream = null, source = null, node = null, running = false;
+    let ctx = null, stream = null, source = null, node = null, running = false, generation = 0;
     const post = (m) => webkit.messageHandlers.globo.postMessage(m);
     function release() {
       if (stream) stream.getTracks().forEach((t) => t.stop());
       if (ctx) { try { ctx.close(); } catch (e) {} }
       ctx = stream = source = node = null;
     }
+    function drop(s, c) {
+      if (s) s.getTracks().forEach((t) => t.stop());
+      if (c) { try { c.close(); } catch (e) {} }
+    }
     async function globoStart() {
       if (running) return;
       running = true;
+      // Un `globoStop` (o otro `globoStart`) mientras esto espera lo deja obsoleto: cierra lo
+      // que acaba de abrir en vez de seguir con dos streams y dos AudioContext.
+      const start = ++generation;
+      const stale = () => start !== generation;
+      let s = null, c = null;
       try {
         release();
-        const s = await navigator.mediaDevices.getUserMedia({
+        s = await navigator.mediaDevices.getUserMedia({
           audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false }
         });
-        if (!running) { s.getTracks().forEach((t) => t.stop()); return; }
+        if (stale()) return drop(s, null);
+        // WebKit no siempre deja elegir el ritmo; entonces vale el que dé, y se informa.
+        try { c = new AudioContext({ sampleRate: 16000 }); } catch (e) { c = new AudioContext(); }
+        if (c.state !== "running") { try { await c.resume(); } catch (e) {} }
+        if (stale()) return drop(s, c);
         stream = s;
-        ctx = new AudioContext({ sampleRate: 16000 });
-        if (ctx.state !== "running") { try { await ctx.resume(); } catch (e) {} }
+        ctx = c;
         source = ctx.createMediaStreamSource(stream);
         node = ctx.createScriptProcessor(1024, 1, 1);
         node.onaudioprocess = (event) => {
@@ -183,16 +198,20 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
         node.connect(ctx.destination);
         post({ type: "started", rate: ctx.sampleRate });
       } catch (error) {
+        if (stale()) return drop(s, c);
         running = false;
         release();
+        drop(s, c);
         post({ type: "error", message: (error && (error.name + ": " + error.message)) || String(error) });
       }
     }
     function globoStop() {
+      generation++;
+      const wasRunning = running;
       running = false;
       if (node) { try { node.onaudioprocess = null; } catch (e) {} }
       release();
-      post({ type: "stopped" });
+      if (wasRunning) post({ type: "stopped" });
     }
     window.globoStart = globoStart;
     window.globoStop = globoStop;

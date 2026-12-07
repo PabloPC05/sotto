@@ -10,6 +10,7 @@ enum GloboPreferenceKey {
     static let returnAfterInsert = "returnAfterInsert"
     static let silenceStopMs = "silenceStopMs"
     static let spokenPunctuation = "spokenPunctuation"
+    static let microphoneAllowed = "microphoneAllowed"
 }
 
 struct GloboPreferences {
@@ -62,5 +63,21 @@ struct GloboPreferences {
         defaults.set(returnAfterInsert, forKey: GloboPreferenceKey.returnAfterInsert)
         defaults.set(silenceStopMs, forKey: GloboPreferenceKey.silenceStopMs)
         defaults.set(spokenPunctuation, forKey: GloboPreferenceKey.spokenPunctuation)
+    }
+}
+
+/// Lo que el App Group guarda y no es un ajuste, así que `save()` no lo pisa.
+enum GloboSharedState {
+    /// La app lo pone a true al conceder el micrófono. Dentro de la extensión,
+    /// `AVCaptureDevice.authorizationStatus` y `recordPermission` devuelven lo que el proceso
+    /// leyó al abrirse: un teclado abierto antes de conceder el permiso seguiría diciendo que
+    /// no. Hex hace lo mismo con `app.microphoneAllowed`.
+    static var microphoneAllowed: Bool {
+        get { defaults?.bool(forKey: GloboPreferenceKey.microphoneAllowed) ?? false }
+        set { defaults?.set(newValue, forKey: GloboPreferenceKey.microphoneAllowed) }
+    }
+
+    private static var defaults: UserDefaults? {
+        UserDefaults(suiteName: GloboPreferenceKey.appGroup)
     }
 }

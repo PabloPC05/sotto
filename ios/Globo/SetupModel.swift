@@ -1,9 +1,11 @@
-import AVFoundation
+import AVFAudio
 import Combine
 import Foundation
 import Speech
 
-/// La puesta en marcha: permiso de micrófono y descarga del modelo de idioma de Apple.
+/// La puesta en marcha: permiso de micrófono y descarga de los modelos de idioma de Apple.
+/// Se enseñan los dos de la pastilla ES/EN del teclado: el teclado cambia de idioma sin pasar
+/// por la app, así que los dos tienen que poder estar listos.
 @MainActor
 final class SetupModel: ObservableObject {
     enum ModelState: Equatable {
@@ -15,25 +17,33 @@ final class SetupModel: ObservableObject {
         case failed(String)
     }
 
+    /// Los dos idiomas de la pastilla, en el orden en que se enseñan.
+    static let languages = ["es-ES", "en-US"]
+
     @Published private(set) var microphone = false
-    @Published private(set) var model: ModelState = .unknown
+    @Published private(set) var models: [String: ModelState] = [:]
 
-    private var module: SpeechSupport.Module?
-    private var language = "es-ES"
-    private var installing = false
+    private var modules: [String: SpeechSupport.Module] = [:]
+    private var installing: String?
 
-    var modelDone: Bool { model == .installed }
+    static func name(of language: String) -> String {
+        language == "en-US" ? "Inglés (en-US)" : "Español (es-ES)"
+    }
 
-    var modelDetail: String {
-        switch model {
+    func state(of language: String) -> ModelState {
+        models[language] ?? .unknown
+    }
+
+    func detail(of language: String) -> String {
+        switch state(of: language) {
         case .installed:
-            return "El idioma está listo en este iPhone."
+            return "Descargado en este iPhone."
         case .downloadable:
-            return "El modelo de Apple para este idioma aún no está descargado."
+            return "Falta el modelo de Apple para este idioma."
         case .downloading(let fraction):
             return "Descargando… \(Int(fraction * 100)) %"
         case .unsupported:
-            return "Apple no reconoce este idioma en este iPhone. Elige español o inglés."
+            return "Apple no reconoce este idioma en este iPhone."
         case .failed(let reason):
             return reason
         case .unknown:
@@ -41,63 +51,75 @@ final class SetupModel: ObservableObject {
         }
     }
 
-    var canDownload: Bool { model == .downloadable }
+    func canDownload(_ language: String) -> Bool {
+        state(of: language) == .downloadable
+    }
 
-    func refresh(language: String) async {
-        self.language = language
-        microphone = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        await checkModel()
+    func refresh() async {
+        let granted = AVAudioApplication.shared.recordPermission == .granted
+        microphone = granted
+        // La marca que lee el teclado: dentro de la extensión el permiso es el que el proceso
+        // leyó al abrirse, así que un teclado abierto antes de concederlo seguiría diciendo que no.
+        GloboSharedState.microphoneAllowed = granted
+        for language in Self.languages {
+            await check(language)
+        }
     }
 
     func requestMicrophone() {
-        AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
+        AVAudioApplication.requestRecordPermission { [weak self] granted in
             Task { @MainActor in
                 self?.microphone = granted
+                GloboSharedState.microphoneAllowed = granted
             }
         }
     }
 
-    func checkModel() async {
-        guard !installing else { return }
-        module = await SpeechSupport.module(for: Locale(identifier: language))
-        guard let module else {
-            model = .unsupported
+    private func check(_ language: String) async {
+        guard installing != language else { return }
+        guard let module = await SpeechSupport.module(for: Locale(identifier: language)) else {
+            models[language] = .unsupported
             return
         }
+        modules[language] = module
         switch await SpeechSupport.status(of: module) {
         case .installed:
-            model = .installed
+            models[language] = .installed
         case .downloadable:
-            model = .downloadable
+            models[language] = .downloadable
         case .unsupported:
-            model = .unsupported
+            models[language] = .unsupported
         }
     }
 
-    func download() async {
-        guard let module, !installing else { return }
-        installing = true
-        defer { installing = false }
-        model = .downloading(0)
-        let locale = Locale(identifier: language)
+    func download(_ language: String) async {
+        guard let module = modules[language], installing == nil else { return }
+        installing = language
+        defer { installing = nil }
+        models[language] = .downloading(0)
         do {
-            _ = try? await AssetInventory.reserve(locale: locale)
+            _ = try? await AssetInventory.reserve(locale: Locale(identifier: language))
             guard let request = try await AssetInventory.assetInstallationRequest(supporting: [module.raw]) else {
-                model = .installed
+                models[language] = .installed
                 return
             }
             let progress = request.progress
             let monitor = Task { [weak self] in
                 while !Task.isCancelled {
-                    self?.model = .downloading(progress.fractionCompleted)
+                    self?.models[language] = .downloading(progress.fractionCompleted)
                     try? await Task.sleep(for: .milliseconds(250))
                 }
             }
-            defer { monitor.cancel() }
-            try await request.downloadAndInstall()
-            model = .installed
+            do {
+                try await request.downloadAndInstall()
+                monitor.cancel()
+                models[language] = .installed
+            } catch {
+                monitor.cancel()
+                models[language] = .failed(error.localizedDescription)
+            }
         } catch {
-            model = .failed(error.localizedDescription)
+            models[language] = .failed(error.localizedDescription)
         }
     }
 }

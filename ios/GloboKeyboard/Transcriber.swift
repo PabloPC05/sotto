@@ -47,7 +47,9 @@ final class Transcriber {
             return nil
         }
         inputFormat = format
-        (input, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self, bufferingPolicy: .bufferingNewest(64))
+        // Sin límite: la máquina no deja grabar más de 120 s y el peor caso son unos pocos MB.
+        // Un tope como `.bufferingNewest(64)` tiraría audio si el analizador se atrasa.
+        (input, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self, bufferingPolicy: .unbounded)
         startSetup(locale: locale)
     }
 
@@ -61,11 +63,12 @@ final class Transcriber {
         feed(data)
     }
 
-    /// Cierra el micro: los resultados finales llegarán a `onOutcome`.
+    /// Cierra el micro: los resultados finales llegarán a `onOutcome`. Si el analizador aún
+    /// se está preparando no se cierra nada: la puesta en marcha vacía lo guardado y termina
+    /// después, porque `yield` sobre un stream ya cerrado se perdería.
     func finish() {
         guard !finished, !cancelled else { return }
         finished = true
-        continuation.finish()
         if started {
             finishNow()
         }
@@ -130,9 +133,7 @@ final class Transcriber {
             }
             self.analyzer = analyzer
             self.analyzerFormat = format
-            if format.sampleRate != self.inputFormat.sampleRate {
-                self.converter = AVAudioConverter(from: self.inputFormat, to: format)
-            }
+            self.converter = format == self.inputFormat ? nil : AVAudioConverter(from: self.inputFormat, to: format)
             self.reading = Task { [weak self] in
                 await self?.consume(module)
             }
@@ -220,7 +221,9 @@ final class Transcriber {
         continuation.yield(AnalyzerInput(buffer: buffer, bufferStartTime: start))
     }
 
+    /// Cierra el stream (nada más entra) y pide al analizador que termine con lo que tiene.
     private func finishNow() {
+        continuation.finish()
         guard let analyzer else {
             deliver()
             return

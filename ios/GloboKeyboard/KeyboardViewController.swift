@@ -21,6 +21,8 @@ final class KeyboardViewController: UIInputViewController {
 
     private let maxDurationMs = 120_000
     private let noSpeechTimeoutMs = 8_000
+    /// El ritmo de partida, el que la página intenta darle al AudioContext.
+    private let defaultCaptureRate: Double = 16_000
 
     private var state: GloboState { machine?.state ?? .idle }
 
@@ -149,6 +151,7 @@ final class KeyboardViewController: UIInputViewController {
         liveText = ""
         pendingTranscript = nil
         captureStarted = false
+        captureRate = defaultCaptureRate
         transcriber?.cancel()
         transcriber = nil
         audio = nil
@@ -157,15 +160,19 @@ final class KeyboardViewController: UIInputViewController {
             failed("Activa «Permitir acceso completo» en Ajustes › General › Teclado › Teclados para dictar con Globo.")
             return
         }
-        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+        guard microphoneAllowed else {
             failed("Abre Globo y permite el micrófono para dictar.")
             return
         }
-        guard let audio = makeAudio(rate: captureRate) else {
+        guard let audio = makeAudio(rate: defaultCaptureRate) else {
             failed("No he podido preparar el audio.")
             return
         }
         self.audio = audio
+        // Cargar el modelo del reconocedor tarda cerca de un segundo: se pide ya, en paralelo
+        // con el getUserMedia, y lo que llegue mientras se queda en `Transcriber.pending`.
+        startTranscriber(rate: defaultCaptureRate)
+        guard state == .starting else { return }
         capture?.start()
     }
 
@@ -190,12 +197,14 @@ final class KeyboardViewController: UIInputViewController {
     private func handleCapture(_ event: WebCapture.Event) {
         switch event {
         case .started(let rate):
-            guard !captureStarted else { return }
-            captureRate = rate
+            guard state == .starting || state == .recording, rate != captureRate else { return }
+            // El AudioContext no ha dado los 16 kHz: el medidor y el reconocedor van con el
+            // ritmo real, aunque se pierda lo poco que ya se hubiera transcrito.
             guard let audio = makeAudio(rate: rate) else {
                 failed("No he podido preparar el audio.")
                 return
             }
+            captureRate = rate
             self.audio = audio
             startTranscriber(rate: rate)
         case .pcm(let data):
@@ -203,7 +212,8 @@ final class KeyboardViewController: UIInputViewController {
         case .stopped:
             break
         case .failed(let reason):
-            failed(reason)
+            // WebKit dice NotAllowedError cuando la app no tiene el micrófono.
+            failed(reason.contains("NotAllowedError") ? "Abre Globo y permite el micrófono para dictar." : reason)
         case .processTerminated:
             if state == .starting || state == .recording {
                 failed("El audio se ha cortado. Prueba otra vez.")
@@ -243,6 +253,13 @@ final class KeyboardViewController: UIInputViewController {
             maxDurationMs: maxDurationMs,
             noSpeechTimeoutMs: noSpeechTimeoutMs
         )
+    }
+
+    /// En una extensión el permiso es el que el proceso leyó al abrirse: un teclado que ya
+    /// estaba abierto cuando se concedió el micrófono seguiría diciendo que no. Por eso cuenta
+    /// también la marca que deja la app en el App Group.
+    private var microphoneAllowed: Bool {
+        AVAudioApplication.shared.recordPermission == .granted || GloboSharedState.microphoneAllowed
     }
 
     private func startTranscriber(rate: Double) {
@@ -320,11 +337,12 @@ final class KeyboardViewController: UIInputViewController {
             refresh()
             return
         }
-        // Reiniciar la captura con el idioma nuevo, sin salir del teclado.
+        // Reiniciar la captura con el idioma nuevo, sin salir del teclado. Se vuelve al ritmo
+        // de partida: si el AudioContext da otro, `.started` lo dirá.
         captureStarted = false
-        audio = nil
-        transcriber?.cancel()
-        transcriber = nil
+        captureRate = defaultCaptureRate
+        audio = makeAudio(rate: defaultCaptureRate)
+        startTranscriber(rate: defaultCaptureRate)
         capture?.stop()
         capture?.start()
     }

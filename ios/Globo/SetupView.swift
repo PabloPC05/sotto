@@ -23,13 +23,15 @@ struct SetupView: View {
                         setup.requestMicrophone()
                     }
 
-                    StepRow(
-                        done: setup.modelDone,
-                        title: "Idioma descargado",
-                        detail: setup.modelDetail,
-                        actionTitle: setup.canDownload ? "Descargar" : nil
-                    ) {
-                        Task { await setup.download() }
+                    ForEach(SetupModel.languages, id: \.self) { language in
+                        StepRow(
+                            done: setup.state(of: language) == .installed,
+                            title: "Idioma: \(SetupModel.name(of: language))",
+                            detail: setup.detail(of: language),
+                            actionTitle: setup.canDownload(language) ? "Descargar" : nil
+                        ) {
+                            Task { await setup.download(language) }
+                        }
                     }
 
                     StepRow(
@@ -69,10 +71,7 @@ struct SetupView: View {
             }
             .navigationTitle("Globo")
             .task {
-                await setup.refresh(language: settings.language)
-            }
-            .onChange(of: settings.language) { _, language in
-                Task { await setup.refresh(language: language) }
+                await setup.refresh()
             }
         }
     }
