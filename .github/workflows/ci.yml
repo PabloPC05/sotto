@@ -86,8 +86,10 @@ jobs:
 
       - name: Compilar la app y el teclado
         working-directory: ios
+        # El xcframework del núcleo solo trae el simulador en arm64.
         run: >-
           xcodebuild build
           -scheme Globo
           -destination 'generic/platform=iOS Simulator'
+          ARCHS=arm64
           CODE_SIGNING_ALLOWED=NO

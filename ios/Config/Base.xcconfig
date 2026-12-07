@@ -9,6 +9,8 @@ CODE_SIGN_STYLE = Automatic
 GENERATE_INFOPLIST_FILE = NO
 ENABLE_USER_SCRIPT_SANDBOXING = NO
 CLANG_ENABLE_MODULES = YES
+// scripts/build-xcframework.sh solo compila el simulador en arm64 (aarch64-apple-ios-sim).
+EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64
 
 // Vacío en el repo; el include de abajo lo pisa si existe.
 DEVELOPMENT_TEAM =
