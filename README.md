@@ -1,8 +1,8 @@
 # Globo
 
 Teclado de dictado para iPhone, ligero y en local. **Cambias a Globo con el botón 🌐 y ya
-está grabando**: hablas, pulsas ✓, el texto aparece donde estaba el cursor y vuelves solo
-a tu teclado de siempre. Sin tocar «Dictar».
+está grabando**: hablas y el texto aparece donde está el cursor según lo dices, sin tocar
+«Dictar» y sin confirmar nada. ⏸ pausa y el micrófono vuelve a abrirse en el mismo teclado.
 
 Inspirado en el teclado de [hex](https://github.com/anomalyco/hex), pero solo con lo
 necesario para dictar rápido:
@@ -14,9 +14,9 @@ necesario para dictar rápido:
 - La voz se transcribe en el iPhone con el reconocedor de Apple (`SpeechAnalyzer`, iOS 26).
   El audio no sale del teléfono ni se guarda.
 - El teclado es solo dictado, con el look del teclado de Apple (keycaps y colores de iOS) y
-  la barra de hex: lo que se va entendiendo, las bolitas del nivel, ✕ y ✓.
-- Sin permiso de micrófono o sin Acceso completo no hay dictado, y lo dice en una línea: el ✓
-  pasa a «Dictar» para reintentar y ✕ y 🌐 siguen ahí, así que nunca te quedas atascado.
+  la barra de hex: lo que se va entendiendo, las bolitas del nivel y el botón de pausa.
+- Sin permiso de micrófono o sin Acceso completo no hay dictado, y lo dice en una línea: el
+  botón pasa a «Dictar» para reintentar y 🌐 sigue ahí, así que nunca te quedas atascado.
 
 Requisitos: iPhone con iOS 26 o posterior.
 
@@ -49,7 +49,8 @@ Distribute App › TestFlight. Con una clave de App Store Connect de administrad
 secretos del repo, `.github/workflows/testflight.yml` lo hace sin Mac (se lanza a mano).
 
 Lo que la CI no puede demostrar, porque hace falta un iPhone: el micrófono dentro del
-teclado, el cambio con 🌐, el regreso al teclado anterior y la memoria de la extensión.
+teclado, el cambio con 🌐, que el texto se escriba según se dicta y la memoria de la
+extensión.
 
 ## Licencia
 
