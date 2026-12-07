@@ -1,0 +1,292 @@
+import AVFAudio
+import CoreMedia
+import Foundation
+import Speech
+
+/// El reconocimiento de voz de Apple dentro del teclado, en el propio iPhone:
+/// `SpeechAnalyzer` + `SpeechTranscriber`, con `DictationTranscriber` de reserva.
+/// Adaptado de hex (MIT): ios/HEXKeyboard/AppleLiveTranscriber.swift.
+@MainActor
+final class Transcriber {
+    enum Outcome {
+        case text(String)
+        case empty
+    }
+
+    /// Resultados provisionales, para la línea de arriba.
+    var onVolatile: ((String) -> Void)?
+    /// El modelo no está, el idioma no vale o el analizador falla.
+    var onFailure: ((String) -> Void)?
+    /// Solo después de `finish()`.
+    var onOutcome: ((Outcome) -> Void)?
+
+    private let inputFormat: AVAudioFormat
+    private let input: AsyncStream<AnalyzerInput>
+    private let continuation: AsyncStream<AnalyzerInput>.Continuation
+    private var analyzer: SpeechAnalyzer?
+    private var analyzerFormat: AVAudioFormat?
+    private var converter: AVAudioConverter?
+    private var setup: Task<Void, Never>?
+    private var reading: Task<Void, Never>?
+    private var pending: [Data] = []
+    private var finals: [String] = []
+    private var fedFrames: AVAudioFramePosition = 0
+    private var started = false
+    private var finished = false
+    private var delivered = false
+    private var cancelled = false
+    private var failed = false
+
+    init?(locale: Locale, sampleRate: Double) {
+        guard let format = AVAudioFormat(
+            commonFormat: .pcmFormatInt16,
+            sampleRate: sampleRate,
+            channels: 1,
+            interleaved: true
+        ) else {
+            return nil
+        }
+        inputFormat = format
+        (input, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self, bufferingPolicy: .bufferingNewest(64))
+        startSetup(locale: locale)
+    }
+
+    /// Mientras el analizador se prepara el audio se guarda (poco: unos segundos).
+    func append(_ data: Data) {
+        guard !cancelled, !finished, !data.isEmpty else { return }
+        guard started else {
+            pending.append(data)
+            return
+        }
+        feed(data)
+    }
+
+    /// Cierra el micro: los resultados finales llegarán a `onOutcome`.
+    func finish() {
+        guard !finished, !cancelled else { return }
+        finished = true
+        continuation.finish()
+        if started {
+            finishNow()
+        }
+    }
+
+    func cancel() {
+        guard !cancelled else { return }
+        cancelled = true
+        onVolatile = nil
+        onFailure = nil
+        onOutcome = nil
+        continuation.finish()
+        setup?.cancel()
+        reading?.cancel()
+        pending = []
+        if let analyzer {
+            Task { await analyzer.cancelAndFinishNow() }
+        }
+        analyzer = nil
+        analyzerFormat = nil
+        converter = nil
+    }
+
+    // MARK: - Puesta en marcha
+
+    private func startSetup(locale: Locale) {
+        let input = input
+        setup = Task { [weak self] in
+            guard let self else { return }
+            guard let module = await SpeechSupport.module(for: locale) else {
+                self.fail("Apple no reconoce este idioma en este iPhone.")
+                return
+            }
+            switch await SpeechSupport.status(of: module) {
+            case .installed:
+                break
+            case .downloadable:
+                self.fail("Abre Globo para descargar el idioma.")
+                return
+            case .unsupported:
+                self.fail("Apple no reconoce este idioma en este iPhone.")
+                return
+            }
+            guard !self.cancelled else { return }
+            guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module.raw]) else {
+                self.fail("No hay un formato de audio compatible.")
+                return
+            }
+            let analyzer = SpeechAnalyzer(
+                modules: [module.raw],
+                options: SpeechAnalyzer.Options(priority: .userInitiated, modelRetention: .whileInUse)
+            )
+            do {
+                try await analyzer.prepareToAnalyze(in: format)
+            } catch {
+                self.fail("No he podido preparar el reconocedor.")
+                return
+            }
+            guard !self.cancelled else {
+                await analyzer.cancelAndFinishNow()
+                return
+            }
+            self.analyzer = analyzer
+            self.analyzerFormat = format
+            if format.sampleRate != self.inputFormat.sampleRate {
+                self.converter = AVAudioConverter(from: self.inputFormat, to: format)
+            }
+            self.reading = Task { [weak self] in
+                await self?.consume(module)
+            }
+            do {
+                try await analyzer.start(inputSequence: input)
+            } catch {
+                self.fail("No he podido empezar a transcribir.")
+                return
+            }
+            self.started = true
+            let held = self.pending
+            self.pending = []
+            for chunk in held {
+                self.feed(chunk)
+            }
+            if self.finished {
+                self.finishNow()
+            }
+        }
+    }
+
+    private func consume(_ module: SpeechSupport.Module) async {
+        switch module {
+        case .speech(let transcriber):
+            do {
+                for try await result in transcriber.results {
+                    receive(String(result.text.characters), isFinal: result.isFinal)
+                }
+            } catch {
+                fail("El reconocimiento se ha cortado.")
+            }
+        case .dictation(let transcriber):
+            do {
+                for try await result in transcriber.results {
+                    receive(String(result.text.characters), isFinal: result.isFinal)
+                }
+            } catch {
+                fail("El reconocimiento se ha cortado.")
+            }
+        }
+    }
+
+    private func receive(_ text: String, isFinal: Bool) {
+        guard !cancelled, !failed else { return }
+        if isFinal {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                finals.append(trimmed)
+            }
+            onVolatile?("")
+        } else {
+            onVolatile?(text)
+        }
+    }
+
+    // MARK: - Audio y final
+
+    private func feed(_ data: Data) {
+        let frames = data.count / MemoryLayout<Int16>.size
+        guard frames > 0, let format = analyzerFormat else { return }
+        guard let source = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: AVAudioFrameCount(frames)) else {
+            return
+        }
+        source.frameLength = AVAudioFrameCount(frames)
+        data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress, let target = source.int16ChannelData?[0] else { return }
+            memcpy(target, base, frames * MemoryLayout<Int16>.size)
+        }
+        let buffer: AVAudioPCMBuffer
+        if let converter {
+            let capacity = AVAudioFrameCount((Double(frames) * format.sampleRate / inputFormat.sampleRate).rounded(.up) + 32)
+            guard let converted = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
+            let once = OneShotInput(source)
+            var error: NSError?
+            converter.convert(to: converted, error: &error) { _, status in
+                once.next(status)
+            }
+            guard error == nil, converted.frameLength > 0 else { return }
+            buffer = converted
+        } else {
+            buffer = source
+        }
+        let start = CMTime(value: fedFrames, timescale: CMTimeScale(format.sampleRate))
+        fedFrames += AVAudioFramePosition(buffer.frameLength)
+        continuation.yield(AnalyzerInput(buffer: buffer, bufferStartTime: start))
+    }
+
+    private func finishNow() {
+        guard let analyzer else {
+            deliver()
+            return
+        }
+        Task { [weak self] in
+            try? await analyzer.finalizeAndFinishThroughEndOfInput()
+            if let reading = self?.reading {
+                await reading.value
+            }
+            self?.deliver()
+        }
+    }
+
+    private func deliver() {
+        guard !cancelled, !failed, !delivered else { return }
+        delivered = true
+        let text = Self.joined(finals)
+        onOutcome?(text.isEmpty ? .empty : .text(text))
+    }
+
+    /// Une los tramos finales con un espacio cuando los dos lados son letras o números:
+    /// Apple corta la transcripción por pausas y no siempre deja el espacio.
+    private static func joined(_ segments: [String]) -> String {
+        var text = ""
+        for segment in segments {
+            let trimmed = segment.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if let last = text.last, let first = trimmed.first,
+               last.isLetter || last.isNumber, first.isLetter || first.isNumber {
+                text += " "
+            }
+            text += trimmed
+        }
+        return text
+    }
+
+    private func fail(_ message: String) {
+        guard !cancelled, !failed else { return }
+        failed = true
+        setup?.cancel()
+        reading?.cancel()
+        if let analyzer {
+            Task { await analyzer.cancelAndFinishNow() }
+        }
+        let report = onFailure
+        onFailure = nil
+        report?(message)
+    }
+}
+
+/// Le pasa a `AVAudioConverter` un búfer y luego dice que no hay más por ahora.
+/// Igual que en hex (ios/HEXKeyboard/AppleLiveTranscriber.swift).
+private final class OneShotInput: @unchecked Sendable {
+    private var buffer: AVAudioPCMBuffer?
+
+    init(_ buffer: AVAudioPCMBuffer) {
+        self.buffer = buffer
+    }
+
+    func next(_ status: UnsafeMutablePointer<AVAudioConverterInputStatus>) -> AVAudioBuffer? {
+        guard let buffer else {
+            status.pointee = .noDataNow
+            return nil
+        }
+        self.buffer = nil
+        status.pointee = .haveData
+        return buffer
+    }
+}

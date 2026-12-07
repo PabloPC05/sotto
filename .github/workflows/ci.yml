@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+    paths:
+      - "core/**"
+      - "ios/**"
+      - "scripts/**"
+      - ".github/workflows/ci.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "core/**"
+      - "ios/**"
+      - "scripts/**"
+      - ".github/workflows/ci.yml"
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: core (Rust)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup component add rustfmt clippy
+          rustup target add aarch64-apple-ios
+
+      - name: Formato
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy -- -D warnings
+
+      - name: Pruebas
+        run: cargo test
+
+      - name: Compilar para iPhone
+        run: cargo build --release --target aarch64-apple-ios
+
+  ios:
+    name: ios (Xcode 26)
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Elegir Xcode 26
+        run: |
+          for app in /Applications/Xcode_26*.app; do
+            if [ -d "$app" ]; then sudo xcode-select -s "$app"; fi
+          done
+          xcodebuild -version
+
+      - name: Rust con los targets de iOS
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+
+      - name: Núcleo en un xcframework
+        run: scripts/build-xcframework.sh
+
+      - name: XcodeGen
+        run: brew install xcodegen
+
+      - name: Generar el proyecto
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Compilar la app y el teclado
+        working-directory: ios
+        run: >-
+          xcodebuild build
+          -scheme Globo
+          -destination 'generic/platform=iOS Simulator'
+          CODE_SIGNING_ALLOWED=NO

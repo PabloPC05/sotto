@@ -1,0 +1,15 @@
+// Ajustes comunes a la app y al teclado. XcodeGen los asigna a los dos targets.
+// Firma: cada uno pone su equipo en ios/Local.xcconfig, que no se versiona.
+
+SWIFT_VERSION = 5.0
+SWIFT_STRICT_CONCURRENCY = minimal
+IPHONEOS_DEPLOYMENT_TARGET = 26.0
+TARGETED_DEVICE_FAMILY = 1
+CODE_SIGN_STYLE = Automatic
+GENERATE_INFOPLIST_FILE = NO
+ENABLE_USER_SCRIPT_SANDBOXING = NO
+CLANG_ENABLE_MODULES = YES
+
+// Vacío en el repo; el include de abajo lo pisa si existe.
+DEVELOPMENT_TEAM =
+#include? "../Local.xcconfig"

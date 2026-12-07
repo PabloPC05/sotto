@@ -34,6 +34,15 @@ cd ios && xcodegen generate && open Globo.xcodeproj
 Después, en el iPhone: abre Globo y sigue los pasos (micrófono, idioma, añadir el teclado
 y permitir el acceso completo).
 
+No hay que compilar a mano para saber si compila: la CI (`.github/workflows/ci.yml`) hace
+`cargo fmt`, `clippy`, `cargo test` y la compilación para iPhone del núcleo, y en macOS
+construye el xcframework, genera el proyecto con XcodeGen y compila la app y el teclado
+para el simulador. Solo se ejecuta cuando cambian `core/`, `ios/`, `scripts/` o el propio
+workflow.
+
+Lo que la CI no puede demostrar, porque hace falta un iPhone: el micrófono dentro del
+teclado, el cambio con 🌐, el regreso al teclado anterior y la memoria de la extensión.
+
 ## Licencia
 
 MIT.
