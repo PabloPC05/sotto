@@ -236,6 +236,11 @@ SwiftUI, una sola pantalla con lista:
 | `silenceStopMs` | Int | 0 (no corta solo) |
 | `spokenPunctuation` | Bool | true |
 
+Además, `microphoneAllowed` (Bool), que no es un ajuste: la app lo pone a true al conceder
+el micrófono. Dentro de un teclado, `recordPermission` devuelve lo que el proceso leyó al
+abrirse, así que un teclado abierto antes de dar el permiso seguiría diciendo que no; el
+teclado acepta cualquiera de los dos (como hace hex).
+
 `max_duration_ms` fijo en 120000 y `no_speech_timeout_ms` en 8000 (si en 8 s no se oye
 nada, corta; con TRANSCRIPT_EMPTY la app dice «No te he oído»).
 
