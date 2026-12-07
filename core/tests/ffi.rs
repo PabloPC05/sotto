@@ -71,6 +71,13 @@ fn audio_measures_and_stops() {
     assert!(!audio.is_null());
     assert_eq!(unsafe { globo_audio_level(audio) }, 0.0);
 
+    // Un bloque de sala en reposo: el primero siempre hace de ruido de fondo.
+    let room = silence(20);
+    assert_eq!(
+        unsafe { globo_audio_push(audio, room.as_ptr(), room.len()) },
+        0
+    );
+
     let voice = tone(400, 8000.0);
     assert_eq!(
         unsafe { globo_audio_push(audio, voice.as_ptr(), voice.len()) },
@@ -78,7 +85,7 @@ fn audio_measures_and_stops() {
     );
     assert!(unsafe { globo_audio_heard_speech(audio) });
     assert!(unsafe { globo_audio_level(audio) } > 0.5);
-    assert_eq!(unsafe { globo_audio_elapsed_ms(audio) }, 400);
+    assert_eq!(unsafe { globo_audio_elapsed_ms(audio) }, 420);
 
     let quiet = silence(200);
     assert_eq!(

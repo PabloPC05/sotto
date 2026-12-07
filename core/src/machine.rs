@@ -91,7 +91,11 @@ impl GloboMachine {
                 self.state = STATE_IDLE;
                 ACTION_DISCARD | switch
             }
-            (STATE_IDLE | STATE_ERROR, EVENT_TAP_CANCEL) => switch,
+            (STATE_IDLE | STATE_ERROR, EVENT_TAP_CANCEL) => {
+                // Cancelar en reposo (o tras un error) deja el teclado en reposo.
+                self.state = STATE_IDLE;
+                switch
+            }
             (STATE_FINISHING, EVENT_TRANSCRIPT_READY) => {
                 self.state = STATE_IDLE;
                 ACTION_INSERT_TEXT | switch
@@ -163,7 +167,7 @@ mod tests {
             (STATE_STARTING | STATE_RECORDING | STATE_FINISHING, EVENT_TAP_CANCEL) => {
                 (STATE_IDLE, ACTION_DISCARD | switch)
             }
-            (STATE_IDLE | STATE_ERROR, EVENT_TAP_CANCEL) => (state, switch),
+            (STATE_IDLE | STATE_ERROR, EVENT_TAP_CANCEL) => (STATE_IDLE, switch),
             (STATE_FINISHING, EVENT_TRANSCRIPT_READY) => (STATE_IDLE, ACTION_INSERT_TEXT | switch),
             (STATE_FINISHING, EVENT_TRANSCRIPT_EMPTY) => (STATE_IDLE, ACTION_NONE),
             (STATE_FINISHING, EVENT_TRANSCRIPT_FAILED) => (STATE_ERROR, ACTION_NONE),
@@ -293,6 +297,17 @@ mod tests {
 
         let mut without = GloboMachine::new(true, false);
         assert_eq!(without.handle(EVENT_TAP_CANCEL), ACTION_NONE);
+    }
+
+    #[test]
+    fn cancel_leaves_the_error_state() {
+        let mut subject = machine(STATE_ERROR, true, true);
+        assert_eq!(subject.handle(EVENT_TAP_CANCEL), ACTION_SWITCH_KEYBOARD);
+        assert_eq!(subject.state(), STATE_IDLE);
+
+        let mut without = machine(STATE_ERROR, true, false);
+        assert_eq!(without.handle(EVENT_TAP_CANCEL), ACTION_NONE);
+        assert_eq!(without.state(), STATE_IDLE);
     }
 
     #[test]

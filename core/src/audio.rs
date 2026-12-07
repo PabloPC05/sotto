@@ -11,12 +11,10 @@ const MIN_THRESHOLD_DB: f32 = -50.0;
 const FLOOR_DB: f32 = -100.0;
 /// Bloques seguidos de voz que hacen falta para dar algo por oído.
 const VOICED_BLOCKS: u32 = 3;
-/// Cuánto sube por bloque la estimación de ruido (10 dB/s).
-const NOISE_RISE_DB: f32 = 0.2;
+/// Cuánto sube por bloque la estimación de ruido (5 dB/s).
+const NOISE_RISE_DB: f32 = 0.1;
 /// Caída del medidor: 15 bloques, unos 300 ms.
 const RELEASE_STEP: f32 = 1.0 / 15.0;
-/// Ruido inicial: deja el umbral en el mínimo absoluto.
-const INITIAL_NOISE_DB: f32 = MIN_THRESHOLD_DB - VOICE_MARGIN_DB;
 /// Fondo de escala de un PCM16.
 const FULL_SCALE: f64 = 32768.0;
 
@@ -48,6 +46,8 @@ pub struct GloboAudio {
     partial_count: usize,
 
     noise_db: f32,
+    /// El primer bloque hace de ruido de fondo: una sala en reposo se mide, no se supone.
+    floor_ready: bool,
     voiced_run: u32,
     silence_ms: u32,
     heard_speech: bool,
@@ -67,7 +67,8 @@ impl GloboAudio {
             samples: 0,
             partial_sum: 0,
             partial_count: 0,
-            noise_db: INITIAL_NOISE_DB,
+            noise_db: FLOOR_DB,
+            floor_ready: false,
             voiced_run: 0,
             silence_ms: 0,
             heard_speech: false,
@@ -117,6 +118,18 @@ impl GloboAudio {
         }
         .max(FLOOR_DB);
 
+        // El mínimo sigue al ruido de fondo en todos los bloques: baja de golpe a lo más
+        // silencioso y sube despacio. El primero hace de sala en reposo, para que un ruido
+        // constante no se tome por voz desde el principio.
+        self.noise_db = if !self.floor_ready {
+            self.floor_ready = true;
+            db
+        } else if db < self.noise_db {
+            db
+        } else {
+            (self.noise_db + NOISE_RISE_DB).min(db)
+        };
+
         let threshold = (self.noise_db + VOICE_MARGIN_DB).max(MIN_THRESHOLD_DB);
         if db > threshold {
             self.voiced_run += 1;
@@ -127,12 +140,6 @@ impl GloboAudio {
         } else {
             self.voiced_run = 0;
             self.silence_ms += BLOCK_MS;
-            // El mínimo sigue al ruido de fondo: baja de golpe, sube despacio.
-            self.noise_db = if db < self.noise_db {
-                db
-            } else {
-                (self.noise_db + NOISE_RISE_DB).min(db)
-            };
         }
 
         let target = ((db + 60.0) / 50.0).clamp(0.0, 1.0);
@@ -214,6 +221,21 @@ mod tests {
         vec![0; samples(ms)]
     }
 
+    /// Voz sintética sobre el ruido de la sala, con un hueco de ruido cada 250 ms
+    /// (el entre palabras, que deja ver el suelo).
+    fn speech(ms: u32, amplitude: f64, room_noise: i16, seed: u64) -> Vec<i16> {
+        let mut out = noise(ms, room_noise, seed);
+        for (index, sample) in out.iter_mut().enumerate() {
+            if index % samples(250) >= samples(213) {
+                continue;
+            }
+            let t = index as f64 / f64::from(RATE);
+            let tone = amplitude * (std::f64::consts::TAU * 220.0 * t).sin();
+            *sample = (*sample as f64 + tone) as i16;
+        }
+        out
+    }
+
     /// Ruido cuya amplitud sube en línea recta, para probar el suelo de ruido.
     fn rising_noise(ms: u32, from: f32, to: f32) -> Vec<i16> {
         let total = samples(ms);
@@ -263,6 +285,8 @@ mod tests {
     #[test]
     fn loud_tone_is_speech() {
         let mut audio = GloboAudio::new(config(0, 0, 0));
+        // Un bloque de sala en reposo: el primero siempre se toma como ruido de fondo.
+        assert_eq!(audio.push(&silence(20)), CONTINUE);
         assert_eq!(audio.push(&tone(1000, 8000.0)), CONTINUE);
         assert!(audio.heard_speech());
         assert!(audio.level() > 0.5, "nivel {}", audio.level());
@@ -271,6 +295,7 @@ mod tests {
     #[test]
     fn partial_blocks_are_carried() {
         let mut audio = GloboAudio::new(config(0, 0, 0));
+        audio.push(&silence(20));
         let loud = tone(60, 8000.0);
         // 319 muestras no llegan a un bloque de 20 ms a 16 kHz.
         assert_eq!(audio.push(&loud[..319]), CONTINUE);
@@ -287,6 +312,7 @@ mod tests {
     #[test]
     fn speech_then_silence_stops() {
         let mut audio = GloboAudio::new(config(300, 0, 0));
+        audio.push(&silence(20));
         assert_eq!(audio.push(&tone(500, 8000.0)), CONTINUE);
         assert!(audio.heard_speech());
         assert_eq!(audio.push(&silence(280)), CONTINUE);
@@ -306,6 +332,7 @@ mod tests {
     #[test]
     fn silence_stop_is_exact() {
         let mut audio = GloboAudio::new(config(20, 0, 0));
+        audio.push(&silence(20));
         audio.push(&tone(100, 8000.0));
         // Un único bloque de silencio ya son los 20 ms pedidos.
         assert_eq!(audio.push(&silence(20)), STOP_SILENCE);
@@ -342,6 +369,7 @@ mod tests {
     #[test]
     fn no_speech_timeout_is_cancelled_by_speech() {
         let mut audio = GloboAudio::new(config(0, 0, 400));
+        audio.push(&silence(20));
         assert_eq!(audio.push(&tone(200, 8000.0)), CONTINUE);
         assert!(audio.heard_speech());
         assert_eq!(audio.push(&silence(2000)), CONTINUE);
@@ -368,6 +396,58 @@ mod tests {
         audio.push(&noise(1000, 100, 5));
         audio.push(&tone(200, 8000.0));
         assert!(audio.heard_speech());
+    }
+
+    #[test]
+    fn steady_room_noise_is_never_speech() {
+        // Ruido de sala a unos -45 dBFS: por encima del mínimo absoluto, así que solo el
+        // suelo que se mide en el primer bloque puede dejarlo fuera de la voz.
+        let mut audio = GloboAudio::new(config(0, 0, 8000));
+        assert_eq!(audio.push(&noise(7980, 300, 31)), CONTINUE);
+        assert!(!audio.heard_speech());
+        assert_eq!(audio.push(&noise(20, 300, 32)), STOP_NO_SPEECH);
+        assert!(!audio.heard_speech());
+    }
+
+    #[test]
+    fn a_steady_noise_floor_still_stops_after_the_silence() {
+        // Ruido de sala alto, voz y otra vez ruido: tiene que cortar por silencio aunque
+        // el ruido nunca baje del mínimo absoluto.
+        let mut audio = GloboAudio::new(config(1500, 0, 8000));
+        let signal: Vec<i16> = noise(500, 300, 21)
+            .into_iter()
+            .chain(speech(2000, 6000.0, 300, 22))
+            .chain(noise(3000, 300, 23))
+            .collect();
+        let mut stop = None;
+        for chunk in signal.chunks(320) {
+            let verdict = audio.push(chunk);
+            if verdict != CONTINUE && stop.is_none() {
+                stop = Some((verdict, audio.elapsed_ms()));
+            }
+        }
+        assert!(audio.heard_speech(), "la voz se oye a través del ruido");
+        let (verdict, at) = stop.expect("tiene que cortar: 1,5 s de ruido tras la voz");
+        assert_eq!(verdict, STOP_SILENCE);
+        assert!((3_900..=4_100).contains(&at), "cortó a {at} ms");
+    }
+
+    #[test]
+    fn speech_in_the_very_first_block_is_heard_after_a_gap() {
+        // La primera palabra cae en el primer bloque y hace de suelo; el hueco entre
+        // palabras lo baja al ruido de la sala y la voz vuelve a verse.
+        let mut audio = GloboAudio::new(config(0, 0, 0));
+        let mut heard_at = None;
+        for chunk in speech(2000, 6000.0, 300, 41).chunks(320) {
+            audio.push(chunk);
+            if audio.heard_speech() && heard_at.is_none() {
+                heard_at = Some(audio.elapsed_ms());
+            }
+        }
+        assert!(
+            matches!(heard_at, Some(ms) if (250..=500).contains(&ms)),
+            "el primer bloque hace de suelo y el hueco la revela: {heard_at:?} ms"
+        );
     }
 
     #[test]
@@ -422,6 +502,7 @@ mod tests {
             no_speech_timeout_ms: 0,
         };
         let mut audio = GloboAudio::new(config);
+        assert_eq!(audio.push(&vec![0_i16; 160]), CONTINUE);
         let tone: Vec<i16> = (0..3200)
             .map(|i| {
                 let t = f64::from(i) / 8000.0;
@@ -430,7 +511,7 @@ mod tests {
             .collect();
         assert_eq!(audio.push(&tone), CONTINUE);
         assert!(audio.heard_speech());
-        assert_eq!(audio.elapsed_ms(), 400);
+        assert_eq!(audio.elapsed_ms(), 420);
         assert_eq!(audio.push(&vec![0_i16; 1600]), STOP_SILENCE);
     }
 

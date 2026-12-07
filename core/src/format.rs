@@ -102,6 +102,16 @@ const ES: &[Name] = &[
         cap_only: false,
     },
     Name {
+        words: &["guion", "bajo"],
+        mark: "_",
+        cap_only: false,
+    },
+    Name {
+        words: &["guión", "bajo"],
+        mark: "_",
+        cap_only: false,
+    },
+    Name {
         words: &["coma"],
         mark: ",",
         cap_only: false,
@@ -210,6 +220,11 @@ const EN: &[Name] = &[
         mark: "-",
         cap_only: false,
     },
+    Name {
+        words: &["underscore"],
+        mark: "_",
+        cap_only: false,
+    },
 ];
 
 /// Artículos, posesivos y demostrativos: delante de un nombre, es prosa.
@@ -221,6 +236,74 @@ const STOP_BEFORE: &[&str] = &[
     // inglés
     "the", "a", "an", "my", "your", "his", "her", "its", "our", "their", "this", "that", "these",
     "those",
+];
+
+/// Números escritos con letras: entre dos de ellos, «coma» y «punto» son decimales.
+const NUMBER_WORDS: &[&str] = &[
+    // español
+    "cero",
+    "uno",
+    "dos",
+    "tres",
+    "cuatro",
+    "cinco",
+    "seis",
+    "siete",
+    "ocho",
+    "nueve",
+    "diez",
+    "once",
+    "doce",
+    "trece",
+    "catorce",
+    "quince",
+    "dieciséis",
+    "dieciseis",
+    "diecisiete",
+    "dieciocho",
+    "diecinueve",
+    "veinte",
+    "treinta",
+    "cuarenta",
+    "cincuenta",
+    "sesenta",
+    "setenta",
+    "ochenta",
+    "noventa",
+    "cien",
+    "ciento",
+    "mil",
+    // inglés
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+    "twenty",
+    "thirty",
+    "forty",
+    "fifty",
+    "sixty",
+    "seventy",
+    "eighty",
+    "ninety",
+    "hundred",
+    "thousand",
 ];
 
 /// Deja la transcripción lista para insertar entre `context_before` y `context_after`.
@@ -260,16 +343,42 @@ pub fn format(
     text
 }
 
+/// Tabla de nombres del idioma y si hay que abrir las preguntas y exclamaciones.
+#[derive(Clone, Copy)]
+struct Names {
+    table: &'static [Name],
+    spanish: bool,
+}
+
 /// Tabla de nombres del idioma; `None` si no es español ni inglés.
-fn names_for(language: &str) -> Option<&'static [Name]> {
+fn names_for(language: &str) -> Option<Names> {
     let tag = language.trim().to_lowercase();
     if tag.starts_with("es") {
-        Some(ES)
+        Some(Names {
+            table: ES,
+            spanish: true,
+        })
     } else if tag.starts_with("en") {
-        Some(EN)
+        Some(Names {
+            table: EN,
+            spanish: false,
+        })
     } else {
         None
     }
+}
+
+/// ¿Es una cifra? Dígitos o un número escrito con letras.
+fn is_number(word: &str) -> bool {
+    if !word.is_empty() && word.chars().all(|c| c.is_ascii_digit()) {
+        return true;
+    }
+    NUMBER_WORDS.contains(&word.to_lowercase().as_str())
+}
+
+/// Nombres que, entre dos cifras, son el separador decimal y no puntuación.
+fn is_decimal_name(words: &[&str]) -> bool {
+    matches!(words, ["coma"] | ["punto"] | ["comma"] | ["period"])
 }
 
 /// Regla 1: sin espacios de sobra y sin espacios pegados a un salto de línea.
@@ -351,7 +460,7 @@ enum Hit {
 }
 
 /// Sustituye los nombres hablados por su signo.
-fn convert_spoken(text: &str, names: &[Name]) -> String {
+fn convert_spoken(text: &str, names: Names) -> String {
     let pieces = pieces(text);
     let words: Vec<usize> = pieces
         .iter()
@@ -367,14 +476,22 @@ fn convert_spoken(text: &str, names: &[Name]) -> String {
     while piece_index < pieces.len() {
         if word_index < words.len() && words[word_index] == piece_index {
             if !prose[word_index] {
-                match match_name(&pieces, &words, word_index, names) {
+                match match_name(&pieces, &words, word_index, names.table) {
                     Hit::Mark(count, mark) => {
                         let mut end = words[word_index + count - 1];
                         // Absorbe la coma o el punto que el reconocedor pegó al nombre.
                         if let Some(Piece::Punct(punct)) = pieces.get(end + 1)
-                            && punct.chars().all(|c| c == ',' || c == '.')
+                            && punct.chars().all(is_replaceable)
                         {
                             end += 1;
+                        }
+                        if names.spanish {
+                            match mark {
+                                // La apertura se decide antes de cerrar la frase.
+                                "?" => open_sentence(&mut out, '¿'),
+                                "!" => open_sentence(&mut out, '¡'),
+                                _ => {}
+                            }
                         }
                         push_mark(&mut out, mark);
                         piece_index = end + 1;
@@ -419,6 +536,13 @@ fn match_name(pieces: &[Piece], words: &[usize], start: usize, names: &[Name]) -
             .get(start + count)
             .and_then(|&index| word_at(pieces, index));
         if after.is_some_and(is_de_or_of) {
+            return Hit::Prose(count);
+        }
+        // «tres coma cinco» es un número: ahí «coma» y «punto» no son puntuación.
+        if is_decimal_name(name.words)
+            && before.is_some_and(is_number)
+            && after.is_some_and(is_number)
+        {
             return Hit::Prose(count);
         }
         if name.cap_only {
@@ -475,19 +599,63 @@ fn starts_uppercase(word: &str) -> bool {
     word.chars().next().is_some_and(char::is_uppercase)
 }
 
-/// Coloca una marca: sin espacio delante si es de cierre y sin repetir la que ya está.
+/// Coloca una marca: sin espacio delante si es de cierre, sin repetir la que ya está y
+/// sustituyendo la `, . ; :` que el reconocedor hubiera dejado justo antes.
 fn push_mark(out: &mut String, mark: &str) {
     let mut chars = mark.chars();
     let Some(first) = chars.next() else {
         return;
     };
     let rest = chars.as_str();
-    let trimmed = out.trim_end_matches(' ').len();
-    let duplicate = out[..trimmed].ends_with(first);
-    if duplicate || is_closing(first) {
-        out.truncate(trimmed);
+    if !is_closing(first) {
+        out.push_str(mark);
+        return;
     }
-    out.push_str(if duplicate { rest } else { mark });
+    let trimmed = out.trim_end_matches(' ').len();
+    out.truncate(trimmed);
+    let previous = out.chars().next_back();
+    if previous == Some(first) {
+        // Ya estaba: no se repite («hola coma coma» → «hola,»).
+        out.push_str(rest);
+        return;
+    }
+    if previous.is_some_and(is_replaceable) {
+        // «Hola. Coma.» y «Vale, punto.»: la marca sustituye la que puso el
+        // reconocedor, para no dejar dos seguidas.
+        out.pop();
+    }
+    out.push_str(mark);
+}
+
+/// Signos del reconocedor que ceden su sitio a una marca hablada.
+fn is_replaceable(character: char) -> bool {
+    matches!(character, ',' | '.' | ';' | ':')
+}
+
+/// Abre la frase que cierra una marca hablada: «Qué tal?» → «¿Qué tal?», una sola vez.
+fn open_sentence(out: &mut String, opening: char) {
+    let start = sentence_start(out);
+    let sentence = out[start..].trim_start();
+    if sentence.contains(opening) || !sentence.chars().any(char::is_alphabetic) {
+        return;
+    }
+    // Antes de la primera letra, pero por dentro de lo que ya la abre: «(» → «(¿».
+    let at = out[start..]
+        .char_indices()
+        .find(|&(_, character)| !character.is_whitespace() && !is_opening(character))
+        .map_or(start, |(offset, _)| start + offset);
+    out.insert(at, opening);
+}
+
+/// Dónde empieza la frase que se está cerrando: tras el último `. ? ! …` o salto.
+fn sentence_start(text: &str) -> usize {
+    let mut start = 0;
+    for (index, character) in text.char_indices() {
+        if matches!(character, '.' | '?' | '!' | '…' | '\n') {
+            start = index + character.len_utf8();
+        }
+    }
+    start
 }
 
 /// Repaso de espacios y mayúsculas alrededor de la puntuación.
@@ -662,12 +830,14 @@ mod tests {
             ("hola puntos suspensivos adiós", "hola… Adiós"),
             ("abrir interrogación hola cerrar interrogación", "¿hola?"),
             ("abrir exclamación hola cerrar exclamación", "¡hola!"),
-            ("hola signo de interrogación adiós", "hola? Adiós"),
-            ("hola signo de exclamación adiós", "hola! Adiós"),
+            ("hola signo de interrogación adiós", "¿hola? Adiós"),
+            ("hola signo de exclamación adiós", "¡hola! Adiós"),
             ("hola abrir comillas adiós cerrar comillas", "hola «adiós»"),
             ("abrir paréntesis hola cerrar paréntesis", "(hola)"),
             ("hola guion adiós", "hola - adiós"),
             ("hola guión adiós", "hola - adiós"),
+            ("hola guion bajo adiós", "hola _ adiós"),
+            ("hola guión bajo adiós", "hola _ adiós"),
         ];
         for (input, expected) in cases {
             assert_eq!(es(input), expected, "entrada {input:?}");
@@ -692,6 +862,7 @@ mod tests {
             ("hello open paren world close paren", "hello (world)"),
             ("hello dash world", "hello — world"),
             ("hello hyphen world", "hello - world"),
+            ("hello underscore world", "hello _ world"),
             ("hello new line world", "hello\nWorld"),
             ("hello new paragraph world", "hello\n\nWorld"),
         ];
@@ -730,10 +901,13 @@ mod tests {
     fn names_at_the_start_and_in_the_middle() {
         assert_eq!(es("coma hola"), ", hola");
         assert_eq!(es("punto y coma hola"), "; hola");
-        assert_eq!(es("uno coma dos coma tres"), "uno, dos, tres");
         assert_eq!(
-            es("abrir paréntesis uno coma dos cerrar paréntesis"),
-            "(uno, dos)"
+            es("primero coma segundo coma tercero"),
+            "primero, segundo, tercero"
+        );
+        assert_eq!(
+            es("abrir paréntesis hola coma adiós cerrar paréntesis"),
+            "(hola, adiós)"
         );
         assert_eq!(
             es("hola dos puntos adiós dos puntos fin"),
@@ -749,6 +923,12 @@ mod tests {
             ("hola, coma adiós", "hola, adiós"),
             ("hola coma coma adiós", "hola, adiós"),
             ("hola. punto y seguido adiós", "hola. Adiós"),
+            ("Hola, coma, adiós", "Hola, adiós"),
+            (
+                "Compra pan, leche punto Y huevos",
+                "Compra pan, leche. Y huevos",
+            ),
+            ("Hola. Coma; adiós", "Hola, adiós"),
             ("hello, comma, world", "hello, world"),
         ];
         for (input, expected) in cases {
@@ -760,6 +940,61 @@ mod tests {
             assert_eq!(result, expected, "entrada {input:?}");
             assert!(!result.contains(",,"), "nunca dobles comas en {input:?}");
         }
+    }
+
+    #[test]
+    fn a_mark_before_the_name_is_replaced() {
+        // El reconocedor ya había puesto su punto: la marca hablada ocupa su sitio.
+        let cases = [
+            ("Hola. Coma. Adiós.", "Hola, Adiós."),
+            ("Hola. Coma, adiós.", "Hola, adiós."),
+            ("Vale, punto.", "Vale."),
+            ("Primero: punto y coma segundo.", "Primero; segundo."),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(es(input), expected, "entrada {input:?}");
+        }
+        assert_eq!(en("Hello. Comma. Bye."), "Hello, Bye.");
+        assert_eq!(en("Hello. Comma, bye."), "Hello, bye.");
+        assert_eq!(en("Fine, period."), "Fine.");
+    }
+
+    #[test]
+    fn numbers_keep_their_decimal_separator() {
+        assert_eq!(es("He dicho tres coma cinco"), "He dicho tres coma cinco");
+        assert_eq!(es("el 3 coma 5"), "el 3 coma 5");
+        assert_eq!(es("tres punto cinco"), "tres punto cinco");
+        assert_eq!(en("three comma five"), "three comma five");
+        assert_eq!(en("two point five"), "two point five");
+        assert_eq!(en("three period five"), "three period five");
+        // Con palabras que no son cifras, se convierte como siempre.
+        assert_eq!(es("hola coma adiós"), "hola, adiós");
+        assert_eq!(en("hello comma world"), "hello, world");
+    }
+
+    #[test]
+    fn questions_and_exclamations_open_their_sentence() {
+        assert_eq!(es("Qué tal signo de interrogación"), "¿Qué tal?");
+        assert_eq!(es("Qué alegría signo de exclamación"), "¡Qué alegría!");
+        assert_eq!(
+            es("Hola. Qué tal signo de interrogación"),
+            "Hola. ¿Qué tal?"
+        );
+        // Con la apertura que ya puso el hablante, no se repite.
+        assert_eq!(
+            es("Abrir interrogación qué tal signo de interrogación"),
+            "¿qué tal?"
+        );
+        assert_eq!(
+            es("Abrir exclamación qué alegría signo de exclamación"),
+            "¡qué alegría!"
+        );
+        // Lo que trae el reconocedor no se toca.
+        assert_eq!(es("Qué tal ?"), "Qué tal?");
+        assert_eq!(
+            format("Qué tal signo de interrogación", "es-ES", MID, "", false),
+            "Qué tal signo de interrogación"
+        );
     }
 
     #[test]
