@@ -1,0 +1,972 @@
+// format.rs: deja la transcripción lista para insertar donde está el cursor.
+// Las seis reglas están en docs/SPEC.md, «Formato del texto (`globo_format`)».
+
+/// Nombre hablado de un signo de puntuación.
+struct Name {
+    words: &'static [&'static str],
+    mark: &'static str,
+    /// «punto» y «period» solos: solo al final o ante una palabra en mayúscula.
+    cap_only: bool,
+}
+
+/// Nombres en español, de más largo a más corto.
+const ES: &[Name] = &[
+    Name {
+        words: &["punto", "y", "aparte"],
+        mark: ".\n",
+        cap_only: false,
+    },
+    Name {
+        words: &["punto", "y", "seguido"],
+        mark: ".",
+        cap_only: false,
+    },
+    Name {
+        words: &["punto", "y", "coma"],
+        mark: ";",
+        cap_only: false,
+    },
+    Name {
+        words: &["punto", "final"],
+        mark: ".",
+        cap_only: false,
+    },
+    Name {
+        words: &["signo", "de", "interrogación"],
+        mark: "?",
+        cap_only: false,
+    },
+    Name {
+        words: &["signo", "de", "exclamación"],
+        mark: "!",
+        cap_only: false,
+    },
+    Name {
+        words: &["abrir", "interrogación"],
+        mark: "¿",
+        cap_only: false,
+    },
+    Name {
+        words: &["cerrar", "interrogación"],
+        mark: "?",
+        cap_only: false,
+    },
+    Name {
+        words: &["abrir", "exclamación"],
+        mark: "¡",
+        cap_only: false,
+    },
+    Name {
+        words: &["cerrar", "exclamación"],
+        mark: "!",
+        cap_only: false,
+    },
+    Name {
+        words: &["abrir", "comillas"],
+        mark: "«",
+        cap_only: false,
+    },
+    Name {
+        words: &["cerrar", "comillas"],
+        mark: "»",
+        cap_only: false,
+    },
+    Name {
+        words: &["abrir", "paréntesis"],
+        mark: "(",
+        cap_only: false,
+    },
+    Name {
+        words: &["cerrar", "paréntesis"],
+        mark: ")",
+        cap_only: false,
+    },
+    Name {
+        words: &["puntos", "suspensivos"],
+        mark: "…",
+        cap_only: false,
+    },
+    Name {
+        words: &["dos", "puntos"],
+        mark: ":",
+        cap_only: false,
+    },
+    Name {
+        words: &["nueva", "línea"],
+        mark: "\n",
+        cap_only: false,
+    },
+    Name {
+        words: &["nuevo", "párrafo"],
+        mark: "\n\n",
+        cap_only: false,
+    },
+    Name {
+        words: &["coma"],
+        mark: ",",
+        cap_only: false,
+    },
+    Name {
+        words: &["punto"],
+        mark: ".",
+        cap_only: true,
+    },
+    Name {
+        words: &["guion"],
+        mark: "-",
+        cap_only: false,
+    },
+    Name {
+        words: &["guión"],
+        mark: "-",
+        cap_only: false,
+    },
+];
+
+/// Nombres en inglés, de más largo a más corto.
+const EN: &[Name] = &[
+    Name {
+        words: &["exclamation", "point"],
+        mark: "!",
+        cap_only: false,
+    },
+    Name {
+        words: &["exclamation", "mark"],
+        mark: "!",
+        cap_only: false,
+    },
+    Name {
+        words: &["question", "mark"],
+        mark: "?",
+        cap_only: false,
+    },
+    Name {
+        words: &["open", "quote"],
+        mark: "“",
+        cap_only: false,
+    },
+    Name {
+        words: &["close", "quote"],
+        mark: "”",
+        cap_only: false,
+    },
+    Name {
+        words: &["open", "paren"],
+        mark: "(",
+        cap_only: false,
+    },
+    Name {
+        words: &["close", "paren"],
+        mark: ")",
+        cap_only: false,
+    },
+    Name {
+        words: &["full", "stop"],
+        mark: ".",
+        cap_only: false,
+    },
+    Name {
+        words: &["new", "line"],
+        mark: "\n",
+        cap_only: false,
+    },
+    Name {
+        words: &["new", "paragraph"],
+        mark: "\n\n",
+        cap_only: false,
+    },
+    Name {
+        words: &["comma"],
+        mark: ",",
+        cap_only: false,
+    },
+    Name {
+        words: &["period"],
+        mark: ".",
+        cap_only: true,
+    },
+    Name {
+        words: &["colon"],
+        mark: ":",
+        cap_only: false,
+    },
+    Name {
+        words: &["semicolon"],
+        mark: ";",
+        cap_only: false,
+    },
+    Name {
+        words: &["ellipsis"],
+        mark: "…",
+        cap_only: false,
+    },
+    Name {
+        words: &["dash"],
+        mark: "—",
+        cap_only: false,
+    },
+    Name {
+        words: &["hyphen"],
+        mark: "-",
+        cap_only: false,
+    },
+];
+
+/// Artículos, posesivos y demostrativos: delante de un nombre, es prosa.
+const STOP_BEFORE: &[&str] = &[
+    // español
+    "el", "la", "lo", "los", "las", "un", "una", "unos", "unas", "del", "al", "mi", "mis", "tu",
+    "tus", "su", "sus", "nuestro", "nuestra", "nuestros", "nuestras", "este", "esta", "estos",
+    "estas", "ese", "esa", "esos", "esas", "aquel", "aquella", "aquellos", "aquellas",
+    // inglés
+    "the", "a", "an", "my", "your", "his", "her", "its", "our", "their", "this", "that", "these",
+    "those",
+];
+
+/// Deja la transcripción lista para insertar entre `context_before` y `context_after`.
+pub fn format(
+    transcript: &str,
+    language: &str,
+    context_before: &str,
+    context_after: &str,
+    spoken_punctuation: bool,
+) -> String {
+    let mut text = clean_whitespace(transcript);
+
+    // Regla 2: puntuación hablada y repaso de espacios y mayúsculas que deja.
+    if spoken_punctuation && let Some(names) = names_for(language) {
+        text = tidy(&convert_spoken(&text, names));
+    }
+
+    // Regla 3: mayúscula inicial solo al principio de una frase.
+    if at_sentence_start(context_before) {
+        text = capitalize_first(&text);
+    }
+
+    // Regla 4: espacio delante.
+    if needs_leading_space(context_before, &text) {
+        text.insert(0, ' ');
+    }
+
+    // Regla 5: espacio detrás.
+    if needs_trailing_space(&text, context_after) {
+        text.push(' ');
+    }
+
+    // Regla 6: si no queda nada que insertar, nada.
+    if !text.chars().any(char::is_alphanumeric) {
+        return String::new();
+    }
+    text
+}
+
+/// Tabla de nombres del idioma; `None` si no es español ni inglés.
+fn names_for(language: &str) -> Option<&'static [Name]> {
+    let tag = language.trim().to_lowercase();
+    if tag.starts_with("es") {
+        Some(ES)
+    } else if tag.starts_with("en") {
+        Some(EN)
+    } else {
+        None
+    }
+}
+
+/// Regla 1: sin espacios de sobra y sin espacios pegados a un salto de línea.
+fn clean_whitespace(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut pending_space = false;
+    for character in text.chars() {
+        if character == '\n' {
+            out.push('\n');
+            pending_space = false;
+        } else if character.is_whitespace() {
+            pending_space = !out.is_empty();
+        } else {
+            if pending_space && !out.ends_with('\n') {
+                out.push(' ');
+            }
+            pending_space = false;
+            out.push(character);
+        }
+    }
+    out
+}
+
+/// Trozo de texto: los nombres y las salvaguardas se miran palabra a palabra.
+enum Piece {
+    Word(String),
+    Punct(String),
+    Space,
+    Newline,
+}
+
+fn pieces(text: &str) -> Vec<Piece> {
+    let mut out = Vec::new();
+    let mut word = String::new();
+    let mut punct = String::new();
+    for character in text.chars() {
+        if character == '\n' {
+            flush(&mut out, &mut word, &mut punct);
+            out.push(Piece::Newline);
+        } else if character.is_whitespace() {
+            flush(&mut out, &mut word, &mut punct);
+            out.push(Piece::Space);
+        } else if character.is_alphanumeric() {
+            flush_punct(&mut out, &mut punct);
+            word.push(character);
+        } else {
+            flush_word(&mut out, &mut word);
+            punct.push(character);
+        }
+    }
+    flush(&mut out, &mut word, &mut punct);
+    out
+}
+
+fn flush(out: &mut Vec<Piece>, word: &mut String, punct: &mut String) {
+    flush_word(out, word);
+    flush_punct(out, punct);
+}
+
+fn flush_word(out: &mut Vec<Piece>, word: &mut String) {
+    if !word.is_empty() {
+        out.push(Piece::Word(std::mem::take(word)));
+    }
+}
+
+fn flush_punct(out: &mut Vec<Piece>, punct: &mut String) {
+    if !punct.is_empty() {
+        out.push(Piece::Punct(std::mem::take(punct)));
+    }
+}
+
+/// Qué hacer con la palabra que toca.
+enum Hit {
+    /// Nombre reconocido: número de palabras y signo que lo sustituye.
+    Mark(usize, &'static str),
+    /// La salvaguarda la deja como prosa, y las palabras que cubre también.
+    Prose(usize),
+    Miss,
+}
+
+/// Sustituye los nombres hablados por su signo.
+fn convert_spoken(text: &str, names: &[Name]) -> String {
+    let pieces = pieces(text);
+    let words: Vec<usize> = pieces
+        .iter()
+        .enumerate()
+        .filter(|(_, piece)| matches!(piece, Piece::Word(_)))
+        .map(|(index, _)| index)
+        .collect();
+    let mut prose = vec![false; words.len()];
+    let mut out = String::with_capacity(text.len());
+    let mut piece_index = 0;
+    let mut word_index = 0;
+
+    while piece_index < pieces.len() {
+        if word_index < words.len() && words[word_index] == piece_index {
+            if !prose[word_index] {
+                match match_name(&pieces, &words, word_index, names) {
+                    Hit::Mark(count, mark) => {
+                        let mut end = words[word_index + count - 1];
+                        // Absorbe la coma o el punto que el reconocedor pegó al nombre.
+                        if let Some(Piece::Punct(punct)) = pieces.get(end + 1)
+                            && punct.chars().all(|c| c == ',' || c == '.')
+                        {
+                            end += 1;
+                        }
+                        push_mark(&mut out, mark);
+                        piece_index = end + 1;
+                        word_index += count;
+                        continue;
+                    }
+                    Hit::Prose(count) => {
+                        let until = (word_index + count).min(prose.len());
+                        for flag in &mut prose[word_index..until] {
+                            *flag = true;
+                        }
+                    }
+                    Hit::Miss => {}
+                }
+            }
+            word_index += 1;
+        }
+        match &pieces[piece_index] {
+            Piece::Word(text) | Piece::Punct(text) => out.push_str(text),
+            Piece::Space => out.push(' '),
+            Piece::Newline => out.push('\n'),
+        }
+        piece_index += 1;
+    }
+    out
+}
+
+/// Busca el nombre más largo que empiece en `start`, ya con las salvaguardas.
+fn match_name(pieces: &[Piece], words: &[usize], start: usize, names: &[Name]) -> Hit {
+    for name in names {
+        let count = name.words.len();
+        if start + count > words.len() || !matches_phrase(pieces, words, start, name.words) {
+            continue;
+        }
+        let before = start
+            .checked_sub(1)
+            .and_then(|index| word_at(pieces, words[index]));
+        if before.is_some_and(is_stop_word) {
+            return Hit::Prose(count);
+        }
+        let after = words
+            .get(start + count)
+            .and_then(|&index| word_at(pieces, index));
+        if after.is_some_and(is_de_or_of) {
+            return Hit::Prose(count);
+        }
+        if name.cap_only {
+            match after {
+                None => return Hit::Mark(count, name.mark),
+                Some(word) if starts_uppercase(word) => return Hit::Mark(count, name.mark),
+                Some(_) => return Hit::Prose(count),
+            }
+        }
+        return Hit::Mark(count, name.mark);
+    }
+    Hit::Miss
+}
+
+/// ¿Las palabras de `phrase` están en `start`, separadas por un espacio cada una?
+fn matches_phrase(pieces: &[Piece], words: &[usize], start: usize, phrase: &[&str]) -> bool {
+    for (offset, wanted) in phrase.iter().enumerate() {
+        let Some(Piece::Word(text)) = pieces.get(words[start + offset]) else {
+            return false;
+        };
+        if text.to_lowercase() != *wanted {
+            return false;
+        }
+        if offset + 1 < phrase.len() {
+            let next = words[start + offset + 1];
+            let separated = words[start + offset] + 2 == next
+                && matches!(pieces.get(next - 1), Some(Piece::Space));
+            if !separated {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn word_at(pieces: &[Piece], index: usize) -> Option<&str> {
+    match pieces.get(index) {
+        Some(Piece::Word(text)) => Some(text),
+        _ => None,
+    }
+}
+
+fn is_stop_word(word: &str) -> bool {
+    let lower = word.to_lowercase();
+    STOP_BEFORE.contains(&lower.as_str())
+}
+
+fn is_de_or_of(word: &str) -> bool {
+    let lower = word.to_lowercase();
+    lower == "de" || lower == "of"
+}
+
+fn starts_uppercase(word: &str) -> bool {
+    word.chars().next().is_some_and(char::is_uppercase)
+}
+
+/// Coloca una marca: sin espacio delante si es de cierre y sin repetir la que ya está.
+fn push_mark(out: &mut String, mark: &str) {
+    let mut chars = mark.chars();
+    let Some(first) = chars.next() else {
+        return;
+    };
+    let rest = chars.as_str();
+    let trimmed = out.trim_end_matches(' ').len();
+    let duplicate = out[..trimmed].ends_with(first);
+    if duplicate || is_closing(first) {
+        out.truncate(trimmed);
+    }
+    out.push_str(if duplicate { rest } else { mark });
+}
+
+/// Repaso de espacios y mayúsculas alrededor de la puntuación.
+fn tidy(text: &str) -> String {
+    let text = without_extra_spaces(text);
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut capital = false;
+
+    for (index, &character) in chars.iter().enumerate() {
+        if capital && character.is_alphabetic() {
+            out.extend(character.to_uppercase());
+            capital = false;
+            continue;
+        }
+        if capital && !character.is_whitespace() && !is_closing(character) && !is_quote(character) {
+            capital = false;
+        }
+        out.push(character);
+        match character {
+            '\n' => capital = true,
+            '.' | '?' | '!' | '…' => {
+                if !is_decimal(&chars, index) {
+                    capital = true;
+                    if needs_space_after(&chars, index) {
+                        out.push(' ');
+                    }
+                }
+            }
+            ',' | ';' | ':' if !is_decimal(&chars, index) && needs_space_after(&chars, index) => {
+                out.push(' ');
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Quita los espacios antes de un cierre, después de una apertura y junto a un salto.
+fn without_extra_spaces(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    for (index, &character) in chars.iter().enumerate() {
+        if character != ' ' {
+            out.push(character);
+            continue;
+        }
+        let next = chars[index + 1..].iter().find(|&&c| c != ' ').copied();
+        let previous = out.chars().next_back();
+        let drop = match next {
+            None => true,
+            Some(next) => is_closing(next) || next == '\n',
+        } || previous.is_some_and(|p| p == ' ' || is_opening(p) || p == '\n');
+        if !drop {
+            out.push(' ');
+        }
+    }
+    out
+}
+
+fn is_opening(character: char) -> bool {
+    matches!(character, '(' | '[' | '¿' | '¡' | '«' | '“')
+}
+
+fn is_closing(character: char) -> bool {
+    matches!(
+        character,
+        ',' | '.' | ';' | ':' | '?' | '!' | '…' | ')' | ']' | '»' | '”'
+    )
+}
+
+fn is_quote(character: char) -> bool {
+    matches!(character, '"' | '\'' | '”' | '»')
+}
+
+/// Un `.` o una `,` entre dígitos es un decimal, no un signo de puntuación.
+fn is_decimal(chars: &[char], index: usize) -> bool {
+    let previous = index.checked_sub(1).and_then(|i| chars.get(i));
+    let next = chars.get(index + 1);
+    previous.is_some_and(|c| c.is_ascii_digit()) && next.is_some_and(|c| c.is_ascii_digit())
+}
+
+fn needs_space_after(chars: &[char], index: usize) -> bool {
+    match chars.get(index + 1) {
+        None => false,
+        Some(&next) => {
+            !next.is_whitespace()
+                && !is_closing(next)
+                && !is_quote(next)
+                && !matches!(next, '.' | ',' | ';' | ':' | '?' | '!' | '…')
+        }
+    }
+}
+
+/// Regla 3: principio de frase, ignorando los espacios del final del contexto.
+fn at_sentence_start(context_before: &str) -> bool {
+    let trimmed = context_before.trim_end_matches([' ', '\t']);
+    match trimmed.chars().next_back() {
+        None => true,
+        Some(character) => matches!(character, '.' | '?' | '!' | '…' | '\n'),
+    }
+}
+
+/// Mayúscula en la primera letra, saltando aperturas, espacios y signos.
+fn capitalize_first(text: &str) -> String {
+    match text.char_indices().find(|(_, c)| c.is_alphabetic()) {
+        Some((index, character)) if character.is_lowercase() => {
+            let mut out = String::with_capacity(text.len() + 2);
+            out.push_str(&text[..index]);
+            out.extend(character.to_uppercase());
+            out.push_str(&text[index + character.len_utf8()..]);
+            out
+        }
+        _ => text.to_string(),
+    }
+}
+
+/// Regla 4: espacio delante si el cursor ya tiene texto pegado a la izquierda.
+fn needs_leading_space(context_before: &str, text: &str) -> bool {
+    let Some(previous) = context_before.chars().next_back() else {
+        return false;
+    };
+    let glued = previous.is_whitespace()
+        || matches!(previous, '(' | '¿' | '¡' | '«' | '[' | '"' | '\'' | '/');
+    if glued {
+        return false;
+    }
+    !matches!(
+        text.chars().next(),
+        Some(',' | '.' | ';' | ':' | '?' | '!' | '…')
+    )
+}
+
+/// Regla 5: espacio detrás si el cursor sigue con una letra o un número.
+fn needs_trailing_space(text: &str, context_after: &str) -> bool {
+    if text.is_empty() || text.ends_with(char::is_whitespace) {
+        return false;
+    }
+    matches!(context_after.chars().next(), Some(c) if c.is_alphanumeric())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Contexto que deja el texto en mitad de una frase: sin mayúscula y sin espacio delante.
+    const MID: &str = "Y digo ";
+
+    fn es(input: &str) -> String {
+        format(input, "es-ES", MID, "", true)
+    }
+
+    fn en(input: &str) -> String {
+        format(input, "en-US", MID, "", true)
+    }
+
+    fn with_context(input: &str, before: &str, after: &str) -> String {
+        format(input, "es-ES", before, after, true)
+    }
+
+    #[test]
+    fn spanish_spoken_punctuation() {
+        let cases = [
+            ("hola coma adiós", "hola, adiós"),
+            ("hola punto y coma adiós", "hola; adiós"),
+            ("hola dos puntos adiós", "hola: adiós"),
+            ("hola punto y seguido adiós", "hola. Adiós"),
+            ("hola punto final adiós", "hola. Adiós"),
+            ("hola punto y aparte adiós", "hola.\nAdiós"),
+            ("hola nueva línea adiós", "hola\nAdiós"),
+            ("hola nuevo párrafo adiós", "hola\n\nAdiós"),
+            ("hola puntos suspensivos adiós", "hola… Adiós"),
+            ("abrir interrogación hola cerrar interrogación", "¿hola?"),
+            ("abrir exclamación hola cerrar exclamación", "¡hola!"),
+            ("hola signo de interrogación adiós", "hola? Adiós"),
+            ("hola signo de exclamación adiós", "hola! Adiós"),
+            ("hola abrir comillas adiós cerrar comillas", "hola «adiós»"),
+            ("abrir paréntesis hola cerrar paréntesis", "(hola)"),
+            ("hola guion adiós", "hola - adiós"),
+            ("hola guión adiós", "hola - adiós"),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(es(input), expected, "entrada {input:?}");
+        }
+    }
+
+    #[test]
+    fn english_spoken_punctuation() {
+        let cases = [
+            ("hello comma world", "hello, world"),
+            ("hello period world", "hello period world"),
+            ("hello period World", "hello. World"),
+            ("hello period", "hello."),
+            ("hello full stop world", "hello. World"),
+            ("hello question mark world", "hello? World"),
+            ("hello exclamation mark world", "hello! World"),
+            ("hello exclamation point world", "hello! World"),
+            ("hello colon world", "hello: world"),
+            ("hello semicolon world", "hello; world"),
+            ("hello ellipsis world", "hello… World"),
+            ("hello open quote world close quote", "hello “world”"),
+            ("hello open paren world close paren", "hello (world)"),
+            ("hello dash world", "hello — world"),
+            ("hello hyphen world", "hello - world"),
+            ("hello new line world", "hello\nWorld"),
+            ("hello new paragraph world", "hello\n\nWorld"),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(en(input), expected, "entrada {input:?}");
+        }
+    }
+
+    #[test]
+    fn english_spacing_capitals_and_cursor() {
+        assert_eq!(en("hello , world"), "hello, world");
+        assert_eq!(en("hello.bye"), "hello. Bye");
+        assert_eq!(en("hello?bye"), "hello? Bye");
+        assert_eq!(en("hello:bye"), "hello: bye");
+        assert_eq!(en("hello\nbye"), "hello\nBye");
+        assert_eq!(en("( hello )"), "(hello)");
+        assert_eq!(format("hello", "en-US", "Goodbye. ", "", true), "Hello");
+        assert_eq!(format("hello", "en-US", "Goodbye.", "", true), " Hello");
+        assert_eq!(format("hello", "en-US", "Goodbye ", "", true), "hello");
+        assert_eq!(format("hello", "en-US", "", "there", true), "Hello ");
+        assert_eq!(format("hello", "en-US", "", ".", true), "Hello");
+        assert_eq!(
+            format("  hello   there  ", "en-US", "", "", true),
+            "Hello there"
+        );
+    }
+
+    #[test]
+    fn names_are_case_insensitive() {
+        assert_eq!(es("hola COMA adiós"), "hola, adiós");
+        assert_eq!(es("hola Punto Y Coma adiós"), "hola; adiós");
+        assert_eq!(en("hello Comma world"), "hello, world");
+    }
+
+    #[test]
+    fn names_at_the_start_and_in_the_middle() {
+        assert_eq!(es("coma hola"), ", hola");
+        assert_eq!(es("punto y coma hola"), "; hola");
+        assert_eq!(es("uno coma dos coma tres"), "uno, dos, tres");
+        assert_eq!(
+            es("abrir paréntesis uno coma dos cerrar paréntesis"),
+            "(uno, dos)"
+        );
+        assert_eq!(
+            es("hola dos puntos adiós dos puntos fin"),
+            "hola: adiós: fin"
+        );
+    }
+
+    #[test]
+    fn glued_punctuation_is_absorbed() {
+        let cases = [
+            ("hola, coma, adiós", "hola, adiós"),
+            ("hola coma, adiós", "hola, adiós"),
+            ("hola, coma adiós", "hola, adiós"),
+            ("hola coma coma adiós", "hola, adiós"),
+            ("hola. punto y seguido adiós", "hola. Adiós"),
+            ("hello, comma, world", "hello, world"),
+        ];
+        for (input, expected) in cases {
+            let result = if input.starts_with("hello") {
+                en(input)
+            } else {
+                es(input)
+            };
+            assert_eq!(result, expected, "entrada {input:?}");
+            assert!(!result.contains(",,"), "nunca dobles comas en {input:?}");
+        }
+    }
+
+    #[test]
+    fn articles_and_possessives_block_the_name() {
+        let cases = [
+            "el punto y coma",
+            "un punto",
+            "mi coma",
+            "tu punto",
+            "esta coma",
+            "los dos puntos",
+            "nuestro guion",
+            "the period",
+            "a comma",
+            "my comma",
+            "this point",
+            "those commas",
+            "the full stop",
+            "your colon",
+        ];
+        for input in cases {
+            assert_eq!(es(input), input, "español, entrada {input:?}");
+            assert_eq!(en(input), input, "inglés, entrada {input:?}");
+        }
+    }
+
+    #[test]
+    fn de_and_of_block_the_name() {
+        assert_eq!(
+            es("es punto de vista y nada más"),
+            "es punto de vista y nada más"
+        );
+        assert_eq!(en("a period of time"), "a period of time");
+        assert_eq!(en("period of time"), "period of time");
+        assert_eq!(es("coma de lista"), "coma de lista");
+    }
+
+    #[test]
+    fn bare_point_only_converts_at_the_end_or_before_a_capital() {
+        assert_eq!(es("ya está punto"), "ya está.");
+        assert_eq!(es("hola punto Adiós"), "hola. Adiós");
+        assert_eq!(es("hola punto seguido"), "hola punto seguido");
+        assert_eq!(en("hello period"), "hello.");
+        assert_eq!(en("hello period World"), "hello. World");
+        assert_eq!(en("hello period world"), "hello period world");
+    }
+
+    #[test]
+    fn prose_after_a_blocked_phrase_stays() {
+        // Si «punto y coma» es prosa por el artículo, su «coma» tampoco se convierte.
+        assert_eq!(es("dame el punto y coma"), "dame el punto y coma");
+        assert_eq!(es("dame EL punto y coma"), "dame EL punto y coma");
+    }
+
+    #[test]
+    fn no_space_before_marks_nor_after_openings() {
+        assert_eq!(es("hola , adiós"), "hola, adiós");
+        assert_eq!(es("hola . adiós"), "hola. Adiós");
+        assert_eq!(es("hola ? adiós"), "hola? Adiós");
+        assert_eq!(es("hola ) adiós"), "hola) adiós");
+        assert_eq!(es("( hola"), "(hola");
+        assert_eq!(es("¿ qué tal?"), "¿qué tal?");
+        assert_eq!(es("¡ hola!"), "¡hola!");
+        assert_eq!(es("« hola »"), "«hola»");
+    }
+
+    #[test]
+    fn space_after_marks() {
+        assert_eq!(es("hola.adiós"), "hola. Adiós");
+        assert_eq!(es("hola?adiós"), "hola? Adiós");
+        assert_eq!(es("hola:adiós"), "hola: adiós");
+        assert_eq!(es("hola;adiós"), "hola; adiós");
+        assert_eq!(es("hola…adiós"), "hola… Adiós");
+        assert_eq!(es("hola,adiós"), "hola, adiós");
+    }
+
+    #[test]
+    fn decimals_and_digits_are_left_alone() {
+        assert_eq!(es("el 3,5 por ciento"), "el 3,5 por ciento");
+        assert_eq!(es("el 3.5 por ciento"), "el 3.5 por ciento");
+    }
+
+    #[test]
+    fn capitals_after_marks_and_newlines() {
+        assert_eq!(es("hola. adiós"), "hola. Adiós");
+        assert_eq!(es("hola\nadiós"), "hola\nAdiós");
+        assert_eq!(es("hola\n\nadiós"), "hola\n\nAdiós");
+        assert_eq!(es("hola. (adiós)"), "hola. (adiós)");
+        assert_eq!(es("hola.» adiós"), "hola.» Adiós");
+        assert_eq!(es("hola iPhone"), "hola iPhone");
+    }
+
+    #[test]
+    fn whitespace_is_cleaned() {
+        assert_eq!(es("  hola   mundo  "), "hola mundo");
+        assert_eq!(es("hola\t\tmundo"), "hola mundo");
+        assert_eq!(es("hola \n adiós"), "hola\nAdiós");
+        assert_eq!(es("hola\n\n  adiós"), "hola\n\nAdiós");
+    }
+
+    #[test]
+    fn accents_and_emoji_survive() {
+        assert_eq!(es("mañana ñandú café 🙂"), "mañana ñandú café 🙂");
+        assert_eq!(es("café coma adiós"), "café, adiós");
+        assert_eq!(es("hola 🙂 coma adiós"), "hola 🙂, adiós");
+    }
+
+    #[test]
+    fn initial_capital_only_at_a_sentence_start() {
+        assert_eq!(with_context("hola", "", ""), "Hola");
+        assert_eq!(with_context("hola", "Ya está. ", ""), "Hola");
+        assert_eq!(with_context("hola", "Ya está.", ""), " Hola");
+        assert_eq!(with_context("hola", "Ya está… ", ""), "Hola");
+        assert_eq!(with_context("hola", "Ya está\n", ""), "Hola");
+        assert_eq!(with_context("hola", "Ya está? ", ""), "Hola");
+        assert_eq!(with_context("hola", "Ya está! ", ""), "Hola");
+        // En mitad de frase no se pone minúscula ni mayúscula.
+        assert_eq!(with_context("hola", "Ya está ", ""), "hola");
+        assert_eq!(with_context("iPhone", "Ya está ", ""), "iPhone");
+        assert_eq!(with_context("hola", "dijo: (", ""), "hola");
+        assert_eq!(with_context("¿qué tal?", "", ""), "¿Qué tal?");
+        assert_eq!(with_context("¿qué tal?", "dijo ", ""), "¿qué tal?");
+    }
+
+    #[test]
+    fn leading_space_follows_the_cursor() {
+        assert_eq!(with_context("hola", "Ya está", ""), " hola");
+        assert_eq!(with_context("hola", "", ""), "Hola");
+        assert_eq!(with_context("hola", "Ya está ", ""), "hola");
+        assert_eq!(with_context("hola", "Ya está\n", ""), "Hola");
+        assert_eq!(with_context("hola", "Ya está (", ""), "hola");
+        assert_eq!(with_context("hola", "Ya está ¿", ""), "hola");
+        assert_eq!(with_context("hola", "Ya está ¡", ""), "hola");
+        assert_eq!(with_context("hola", "Ya está «", ""), "hola");
+        assert_eq!(with_context("hola", "Ya está \"", ""), "hola");
+        assert_eq!(with_context("hola", "Ya está '", ""), "hola");
+        assert_eq!(with_context("hola", "a/", ""), "hola");
+        // Si lo que se inserta empieza por signo, no se separa. Sin repaso de
+        // puntuación, para mirar solo el espacio.
+        assert_eq!(with_context(", hola", "Ya está", ""), ", hola");
+        assert_eq!(format(". fin", "es-ES", "Ya está", "", false), ". fin");
+        assert_eq!(
+            format("… etcétera", "es-ES", "Ya está", "", false),
+            "… etcétera"
+        );
+    }
+
+    #[test]
+    fn trailing_space_follows_the_cursor() {
+        assert_eq!(with_context("hola", "", "mundo"), "Hola ");
+        assert_eq!(with_context("hola", "", "ñ"), "Hola ");
+        assert_eq!(with_context("hola", "", "7"), "Hola ");
+        assert_eq!(with_context("hola", "", "."), "Hola");
+        assert_eq!(with_context("hola", "", ""), "Hola");
+        assert_eq!(with_context("hola", "", "🙂"), "Hola");
+        assert_eq!(with_context("hola", "", " "), "Hola");
+        // Ya termina en salto de línea: no hace falta otro espacio.
+        assert_eq!(with_context("hola nueva línea", MID, "mundo"), "hola\n");
+    }
+
+    #[test]
+    fn nothing_to_insert_gives_empty_text() {
+        assert_eq!(with_context("", "Ya está", "mundo"), "");
+        assert_eq!(with_context("   ", "", ""), "");
+        assert_eq!(with_context("...", "", ""), "");
+        assert_eq!(with_context("¿?", "", ""), "");
+        assert_eq!(with_context("🙂", "", ""), "");
+        assert_eq!(es("puntos suspensivos"), "");
+        assert_eq!(es("coma"), "");
+    }
+
+    #[test]
+    fn spoken_punctuation_off_leaves_the_text_alone() {
+        assert_eq!(
+            format("hola coma adiós", "es-ES", MID, "", false),
+            "hola coma adiós"
+        );
+        assert_eq!(
+            format("hola , adiós", "es-ES", MID, "", false),
+            "hola , adiós"
+        );
+        assert_eq!(format("hola coma", "es-ES", MID, "", false), "hola coma");
+    }
+
+    #[test]
+    fn other_languages_get_no_conversion() {
+        assert_eq!(
+            format("hola coma adiós", "fr-FR", MID, "", true),
+            "hola coma adiós"
+        );
+        assert_eq!(
+            format("hola coma adiós", "", MID, "", true),
+            "hola coma adiós"
+        );
+        // El idioma manda: en inglés «coma» no es nada.
+        assert_eq!(
+            format("hola coma adiós", "en-GB", MID, "", true),
+            "hola coma adiós"
+        );
+        assert_eq!(
+            format("hello comma world", "es-ES", MID, "", true),
+            "hello comma world"
+        );
+        // La etiqueta se mira sin distinguir mayúsculas.
+        assert_eq!(
+            format("hola coma adiós", "ES-es", MID, "", true),
+            "hola, adiós"
+        );
+    }
+}
