@@ -56,7 +56,10 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
             startWhenLoaded = true
             return
         }
-        webView.evaluateJavaScript("globoStart()") { [weak self] _, error in
+        // `globoStart` es `async`: al devolver una promesa, `evaluateJavaScript` no sabe
+        // convertirla y termina con error. Con `void` el resultado es `undefined` y no hay
+        // error que confundir con un fallo de captura.
+        webView.evaluateJavaScript("void globoStart()") { [weak self] _, error in
             if let error {
                 self?.onEvent?(.failed(error.localizedDescription))
             }

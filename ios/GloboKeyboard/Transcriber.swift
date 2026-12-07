@@ -125,7 +125,16 @@ final class Transcriber {
                 return
             }
             guard !self.cancelled else { return }
-            guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module.raw]) else {
+            // `bestAvailableAudioFormat` puede no dar nada (con `DictationTranscriber`, por
+            // ejemplo). Se prueba entonces con Float32 al ritmo de entrada: el analizador lo
+            // acepta o lo rechaza en `prepareToAnalyze(in:)`, y ahí ya hay un error que enseñar.
+            let best = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module.raw])
+            guard let format = best ?? AVAudioFormat(
+                commonFormat: .pcmFormatFloat32,
+                sampleRate: self.inputFormat.sampleRate,
+                channels: 1,
+                interleaved: false
+            ) else {
                 self.fail("No hay un formato de audio compatible.")
                 return
             }
