@@ -20,6 +20,8 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>GloboAppGroup</key>
+	<string>$(GLOBO_APP_GROUP)</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Globo usa el micrófono para dictar. La voz se transcribe en el iPhone y no se envía ni se guarda.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

@@ -1,6 +1,11 @@
 // Ajustes comunes a la app y al teclado. XcodeGen los asigna a los dos targets.
 // Firma: cada uno pone su equipo en ios/Local.xcconfig, que no se versiona.
 
+// Identificadores con `.beta` porque viven en un equipo de desarrollador prestado; los
+// libres (`com.ppardocotos.globo`) esperan a una cuenta propia. Aquí se cambian.
+GLOBO_BUNDLE_ID = com.ppardocotos.globo.beta
+GLOBO_APP_GROUP = group.com.ppardocotos.globo.beta
+
 SWIFT_VERSION = 5.0
 SWIFT_STRICT_CONCURRENCY = minimal
 IPHONEOS_DEPLOYMENT_TARGET = 26.0

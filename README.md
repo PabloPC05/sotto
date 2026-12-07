@@ -40,6 +40,10 @@ construye el xcframework, genera el proyecto con XcodeGen y compila la app y el 
 para el simulador. Solo se ejecuta cuando cambian `core/`, `ios/`, `scripts/` o el propio
 workflow.
 
+Para TestFlight: en el Mac, con la cuenta del equipo iniciada en Xcode, Product › Archive y
+Distribute App › TestFlight. Con una clave de App Store Connect de administrador en los
+secretos del repo, `.github/workflows/testflight.yml` lo hace sin Mac (se lanza a mano).
+
 Lo que la CI no puede demostrar, porque hace falta un iPhone: el micrófono dentro del
 teclado, el cambio con 🌐, el regreso al teclado anterior y la memoria de la extensión.
 
