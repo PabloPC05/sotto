@@ -187,11 +187,11 @@ final class KeyboardViewController: UIInputViewController {
         audio = nil
 
         guard hasFullAccess else {
-            failed("Sin Acceso completo. Actívalo en la app Habla.")
+            failed("Sin Acceso completo. Actívalo en la app Sotto.")
             return
         }
         guard microphoneAllowed else {
-            failed("Abre Habla y permite el micrófono.")
+            failed("Abre Sotto y permite el micrófono.")
             return
         }
         guard let audio = makeAudio(rate: defaultCaptureRate) else {
@@ -248,7 +248,7 @@ final class KeyboardViewController: UIInputViewController {
             break
         case .failed(let reason):
             // WebKit dice NotAllowedError cuando la app no tiene el micrófono.
-            failed(reason.contains("NotAllowedError") ? "Abre Habla y permite el micrófono." : reason)
+            failed(reason.contains("NotAllowedError") ? "Abre Sotto y permite el micrófono." : reason)
         case .processTerminated:
             if state == .starting || state == .recording {
                 failed("El audio se ha cortado.")

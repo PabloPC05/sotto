@@ -112,7 +112,7 @@ final class Transcriber {
             case .installed:
                 break
             case .downloadable:
-                self.fail("Abre Habla para descargar el idioma.")
+                self.fail("Abre Sotto para descargar el idioma.")
                 return
             case .unsupported:
                 self.fail("Apple no reconoce este idioma en este iPhone.")

@@ -12,7 +12,7 @@ struct SetupView: View {
     /// Lo que la guía 5.1.1 pide decir claro: qué se recoge (nada) y qué se hace con la voz.
     private static let privacyNotes = [
         "Todo pasa en el iPhone: tu voz se transcribe con el reconocimiento de Apple en el propio teléfono y el audio se tira al terminar.",
-        "Habla no usa la red, no guarda audio, no recoge lo que escribes y no tiene publicidad ni seguimiento.",
+        "Sotto no usa la red, no guarda audio, no recoge lo que escribes y no tiene publicidad ni seguimiento.",
         "El teclado no se usa en los campos de contraseña ni de teléfono: de eso se encarga iOS."
     ]
 
@@ -45,7 +45,7 @@ struct SetupView: View {
                     StepRow(
                         done: false,
                         title: "Añadir el teclado",
-                        detail: "Ajustes › General › Teclado › Teclados › Añadir teclado › Habla. Al cambiar con 🌐 empieza a dictar y lo que dices se escribe según lo dices; ⏸ lo pausa sin salir del teclado.",
+                        detail: "Ajustes › General › Teclado › Teclados › Añadir teclado › Sotto. Al cambiar con 🌐 empieza a dictar y lo que dices se escribe según lo dices; ⏸ lo pausa sin salir del teclado.",
                         actionTitle: "Abrir Ajustes"
                     ) {
                         openSettings()
@@ -88,12 +88,12 @@ struct SetupView: View {
                 }
 
                 Section("Prueba") {
-                    TextField("Escribe aquí y cambia al teclado Habla", text: $testText, axis: .vertical)
+                    TextField("Escribe aquí y cambia al teclado Sotto", text: $testText, axis: .vertical)
                         .lineLimit(3...6)
                         .textFieldStyle(.roundedBorder)
                 }
             }
-            .navigationTitle("Habla")
+            .navigationTitle("Sotto")
             .task {
                 await setup.refresh()
             }
