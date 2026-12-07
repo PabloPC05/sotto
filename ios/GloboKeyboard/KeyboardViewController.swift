@@ -27,6 +27,18 @@ final class KeyboardViewController: UIInputViewController {
     /// El ritmo de partida, el que la página intenta darle al AudioContext.
     private let defaultCaptureRate: Double = 16_000
 
+    /// El reconocedor que sigue terminando solo después de salir del teclado: lo último que se
+    /// dijo aún se escribe desde aquí, mientras el `textDocumentProxy` siga valiendo.
+    private var draining: Transcriber?
+    /// Lo que se escribió a medias al salir, para borrarlo cuando llegue el tramo que lo cubre.
+    private var drainInserted = ""
+    /// El plazo del vaciado: pasado, se cancela el reconocedor y se queda lo ya escrito.
+    private var drainTask: Task<Void, Never>?
+    /// Se está saliendo: el DISCARD de la máquina es un vaciado, no un tirar la transcripción.
+    private var leaving = false
+    /// Lo que se le da al reconocedor para terminar de escribir lo último al salir.
+    private let drainTimeoutMs: UInt64 = 2_500
+
     private var state: GloboState { machine?.state ?? .idle }
 
     // MARK: - Ciclo de vida
@@ -68,6 +80,9 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        // Si el teclado vuelve mientras se vaciaba la salida anterior, aquel vaciado ya no vale:
+        // el proxy cambia otra vez y el texto provisional que escribió se queda donde está.
+        endDrain()
         let loaded = GloboPreferences.load()
         let current = state
         // Ajustes nuevos solo en reposo: a mitad de un dictado manda la máquina que empezó.
@@ -84,8 +99,11 @@ final class KeyboardViewController: UIInputViewController {
         super.viewWillDisappear(animated)
         ui.stopDeleteRepeat()
         ui.endTrackpad()
-        // Aquí el proxy todavía escribe: la máquina pide INSERT_TEXT antes de tirar la captura.
+        // Aquí el proxy todavía escribe: la máquina pide INSERT_TEXT antes de soltar la captura.
+        // El DISCARD de este evento no tira la transcripción: la deja terminar a solas.
+        leaving = true
         send(.disappear)
+        leaving = false
         stopDisplayLink()
     }
 
@@ -173,7 +191,11 @@ final class KeyboardViewController: UIInputViewController {
             insertLive()
         }
         if actions.contains(.discard) {
-            discardCapture()
+            if leaving {
+                drainCapture()
+            } else {
+                discardCapture()
+            }
         } else if actions.contains(.stopCapture) {
             stopCapture()
         }
@@ -237,6 +259,55 @@ final class KeyboardViewController: UIInputViewController {
         elapsedMs = 0
         ui.setLevel(0)
         ui.setTime(milliseconds: 0)
+    }
+
+    /// Salir del teclado no tira lo último: se cierra el micro, pero el reconocedor sigue a solas
+    /// hasta soltar sus tramos finales, que se escriben en el campo mientras el proxy valga.
+    /// Pasados 2,5 s se cancela: un teclado que se ha ido no puede quedarse con el micrófono.
+    private func drainCapture() {
+        capture?.stop()
+        stopDisplayLink()
+        audio = nil
+        liveLine = ""
+        captureStarted = false
+        elapsedMs = 0
+        ui.setLevel(0)
+        ui.setTime(milliseconds: 0)
+        guard let transcriber else { return }
+        self.transcriber = nil
+        // El vaciado lleva sus propios callbacks, atados a `draining` y no a `transcriber`.
+        transcriber.onLive = nil
+        transcriber.onFinal = { [weak self, weak transcriber] segment in
+            guard let self, let transcriber, self.draining === transcriber else { return }
+            self.writeDrained(segment)
+        }
+        transcriber.onFailure = { [weak self, weak transcriber] _ in
+            guard let self, let transcriber, self.draining === transcriber else { return }
+            self.endDrain()
+        }
+        transcriber.onOutcome = { [weak self, weak transcriber] _ in
+            guard let self, let transcriber, self.draining === transcriber else { return }
+            self.endDrain()
+        }
+        draining = transcriber
+        let timeout = drainTimeoutMs
+        drainTask?.cancel()
+        drainTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: timeout * 1_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.endDrain()
+        }
+        transcriber.finish()
+    }
+
+    /// Fin del vaciado, por el último tramo o por el plazo: se tira el reconocedor que quedaba y
+    /// el texto provisional escrito deja de ser reemplazable.
+    private func endDrain() {
+        drainTask?.cancel()
+        drainTask = nil
+        draining?.cancel()
+        draining = nil
+        drainInserted = ""
     }
 
     private func handleCapture(_ event: WebCapture.Event) {
@@ -378,19 +449,35 @@ final class KeyboardViewController: UIInputViewController {
         )
     }
 
-    private func insert(_ segment: String) {
+    /// Escribe el tramo ya formateado y devuelve lo que escribió, para poder borrarlo después.
+    @discardableResult
+    private func insert(_ segment: String) -> String {
         let text = formatted(segment)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty else { return "" }
         textDocumentProxy.insertText(text)
+        return text
     }
 
     /// Escribe lo que queda en la línea provisional, que aún no es final. Es lo que se hace al
-    /// salir del teclado: lo dicho hasta ahí no se pierde.
+    /// salir del teclado: lo dicho hasta ahí no se pierde. Se apunta lo escrito para poder
+    /// cambiarlo por el tramo final que lo complete.
     private func insertLive() {
         let pending = liveLine.trimmingCharacters(in: .whitespacesAndNewlines)
         liveLine = ""
         guard !pending.isEmpty else { return }
-        insert(pending)
+        drainInserted = insert(pending)
+    }
+
+    /// Un tramo final del reconocedor que siguió terminando al salir. Ese tramo ya incluye lo
+    /// que se escribió a medias, así que se borra aquello y se escribe entero, sin duplicar.
+    /// Si el proxy ya no vale, los borrados no hacen nada y el provisional se queda.
+    private func writeDrained(_ segment: String) {
+        let count = drainInserted.count
+        drainInserted = ""
+        for _ in 0..<count {
+            textDocumentProxy.deleteBackward()
+        }
+        insert(segment)
     }
 
     private func finished(_ outcome: Transcriber.Outcome) {

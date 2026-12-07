@@ -30,7 +30,8 @@ que abrió otro teclado), además de esperar 0,8 s. Ver `ios/docs/keyboard.md`, 
 5. No hay ✕: lo dicho ya está escrito y ⌫ es la forma de corregirlo.
 6. Si sales de Globo mientras graba (pulsando 🌐 otra vez o cerrando el teclado), se
    escribe primero el tramo provisional que quede, formateado, porque en
-   `viewWillDisappear` el `textDocumentProxy` todavía vale; después se tira la captura.
+   `viewWillDisappear` el `textDocumentProxy` todavía vale, y el reconocedor sigue
+   terminando a solas para escribir también la última frase (ver «Salir con 🌐»).
 7. Si el dictado no puede funcionar (sin Acceso completo, sin permiso de micrófono, sin el
    modelo del idioma o con cualquier fallo), el teclado lo dice en una línea, el botón pasa
    a «Dictar» para reintentar y 🌐 sigue funcionando: nunca se queda en un callejón sin
@@ -141,9 +142,11 @@ no hace nada):
 
 Las acciones se ejecutan en este orden: INSERT_TEXT (escribe lo que quede en la línea
 provisional, con el `textDocumentProxy` todavía vivo), DISCARD o STOP_CAPTURE,
-START_CAPTURE y HAPTIC. La máquina no tiene acción de cambiar de teclado: Globo nunca se
-va solo, se sale con 🌐 (`handleInputModeList`), con el globo del sistema en los iPhone sin
-botón de inicio, o cerrando el teclado.
+START_CAPTURE y HAPTIC. En el teclado, el DISCARD que llega de un DISAPPEAR no tira la
+transcripción: cierra el micro y deja que el reconocedor termine a solas (ver «Salir
+con 🌐»). La máquina no tiene acción de cambiar de teclado: Globo nunca se va solo, se
+sale con 🌐 (`handleInputModeList`), con el globo del sistema en los iPhone sin botón de
+inicio, o cerrando el teclado.
 
 Pruebas: la tabla entera, más los eventos que no tocan en cada estado (devuelven NONE
 y no cambian nada), un evento desconocido (número fuera de rango) y un dictado completo
@@ -247,6 +250,21 @@ dispositivo. Referencia de uso en hex: `ios/HEXKeyboard/AppleLiveTranscriber.swi
 - Si el modelo del idioma no está instalado (`AssetInventory.status`), CAPTURE_FAILED
   con «Abre Globo para descargar el español» (la descarga se hace en la app).
 - Nada de audio a disco ni a la red.
+
+### Salir con 🌐
+
+Salir no tira lo último que se ha dicho. En `viewWillDisappear` el teclado manda DISAPPEAR,
+escribe la línea provisional (lo que el proxy acepta con seguridad, porque todavía vale) y
+en vez de cancelar el reconocedor —el DISCARD de la máquina— lo deja terminar a solas:
+`finish()` suelta el último tramo y sus `onFinal` siguen escribiendo en el campo.
+
+El primer tramo final del vaciado cubre lo que ya estaba escrito a medias, así que antes de
+escribirlo se borra el texto provisional (un `deleteBackward` por carácter de lo insertado) y
+se inserta el tramo entero, formateado; los siguientes se escriben tal cual. El vaciado dura
+como mucho 2,5 s: pasado ese plazo, o si el teclado vuelve a aparecer, se cancela el
+reconocedor. Es lo mejor que se puede hacer: si iOS cierra el `textDocumentProxy` al
+desaparecer el teclado, los borrados y las escrituras no hacen nada y se queda el texto
+provisional, que es más que perder la frase entera.
 
 ## App contenedora (`ios/Globo/`)
 
@@ -371,6 +389,6 @@ widgets, Atajos, analítica ni red. Nada de dependencias de Swift Package Manage
 ## Lo que solo se prueba en un iPhone
 
 El micrófono dentro del teclado, el punto naranja, el cambio con 🌐, que el texto se
-escriba según se dicta (y que al salir a medias no se pierda lo último) y la memoria del
+escriba según se dicta (y que al salir con 🌐 no se pierda la última frase) y la memoria del
 teclado. El simulador solo demuestra que compila y
 que la interfaz se dibuja.
