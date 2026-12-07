@@ -57,45 +57,45 @@ char *globo_format(const char *transcript, GloboFormatOptions options);
 void globo_string_free(char *s);                          // acepta NULL
 
 // ---------------------------------------------------------------------------
-// Máquina de estados del teclado. La app le pasa eventos y ejecuta las acciones
-// que devuelve, en este orden: DISCARD o STOP_CAPTURE, INSERT_TEXT, SWITCH_KEYBOARD,
-// START_CAPTURE, HAPTIC.
+// Máquina de estados del teclado. La app le pasa eventos y ejecuta las acciones que
+// devuelve, en este orden: INSERT_TEXT (lo que quede en la línea provisional, que en
+// viewWillDisappear aún se puede escribir), DISCARD o STOP_CAPTURE, START_CAPTURE,
+// HAPTIC.
 
 typedef struct GloboMachine GloboMachine;
 
 typedef enum GloboState {
-    GLOBO_STATE_IDLE = 0,      // esperando; se ve el botón Dictar
+    GLOBO_STATE_IDLE = 0,      // en reposo, sin dictado; se ve el botón de empezar
     GLOBO_STATE_STARTING = 1,  // micro pedido, aún sin audio
-    GLOBO_STATE_RECORDING = 2, // llega audio
+    GLOBO_STATE_RECORDING = 2, // llega audio; lo final se escribe según se entiende
     GLOBO_STATE_FINISHING = 3, // micro cerrado, terminando la transcripción
-    GLOBO_STATE_ERROR = 4,     // la app enseña el motivo y el botón Dictar
+    GLOBO_STATE_PAUSED = 4,    // pausado a mitad de un dictado; se ve el botón de seguir
+    GLOBO_STATE_ERROR = 5,     // la app enseña el motivo y el botón de seguir
 } GloboState;
 
 typedef enum GloboEvent {
     GLOBO_EVENT_APPEAR = 0,            // viewWillAppear del teclado
     GLOBO_EVENT_CAPTURE_STARTED = 1,   // primer búfer de audio real
     GLOBO_EVENT_CAPTURE_FAILED = 2,    // sin permiso, sin Acceso completo, fallo de WebKit...
-    GLOBO_EVENT_TAP_DONE = 3,          // botón ✓
-    GLOBO_EVENT_TAP_CANCEL = 4,        // botón ✕
-    GLOBO_EVENT_TAP_DICTATE = 5,       // botón Dictar (en reposo o tras un error)
-    GLOBO_EVENT_AUTO_STOP = 6,         // globo_audio_push devolvió un corte
-    GLOBO_EVENT_TRANSCRIPT_READY = 7,  // texto final no vacío
-    GLOBO_EVENT_TRANSCRIPT_EMPTY = 8,  // no se entendió nada
-    GLOBO_EVENT_TRANSCRIPT_FAILED = 9, // error del reconocedor
-    GLOBO_EVENT_DISAPPEAR = 10,        // viewWillDisappear (globo pulsado, teclado oculto)
+    GLOBO_EVENT_TAP_PAUSE = 3,         // botón ⏸
+    GLOBO_EVENT_TAP_RESUME = 4,        // botón de seguir dictando (micro, «Dictar»)
+    GLOBO_EVENT_AUTO_STOP = 5,         // globo_audio_push devolvió un corte: se pausa
+    GLOBO_EVENT_TRANSCRIPT_READY = 6,  // fin de la transcripción, con algo entendido
+    GLOBO_EVENT_TRANSCRIPT_EMPTY = 7,  // fin de la transcripción, sin nada que escribir
+    GLOBO_EVENT_TRANSCRIPT_FAILED = 8, // error del reconocedor
+    GLOBO_EVENT_DISAPPEAR = 9,         // viewWillDisappear (globo pulsado, teclado oculto)
 } GloboEvent;
 
 #define GLOBO_ACTION_NONE            0u
 #define GLOBO_ACTION_START_CAPTURE   (1u << 0) // abrir micro y empezar a transcribir
-#define GLOBO_ACTION_STOP_CAPTURE    (1u << 1) // cerrar micro y terminar la transcripción
+#define GLOBO_ACTION_STOP_CAPTURE    (1u << 1) // cerrar micro, terminar e ir escribiendo
 #define GLOBO_ACTION_DISCARD         (1u << 2) // cerrar micro y tirar audio y texto
-#define GLOBO_ACTION_INSERT_TEXT     (1u << 3) // insertar el texto formateado
-#define GLOBO_ACTION_SWITCH_KEYBOARD (1u << 4) // advanceToNextInputMode()
-#define GLOBO_ACTION_HAPTIC          (1u << 5) // toque háptico: ya escucha
+#define GLOBO_ACTION_INSERT_TEXT     (1u << 3) // escribir lo que quede en la línea provisional
+#define GLOBO_ACTION_HAPTIC          (1u << 4) // toque háptico: ya escucha
 
-// auto_start: APPEAR empieza a grabar. return_after_insert: tras insertar (o ✕) vuelve
-// al teclado anterior.
-GloboMachine *globo_machine_new(bool auto_start, bool return_after_insert);
+// auto_start: APPEAR empieza a grabar. El texto se escribe según lo da el reconocedor y el
+// teclado nunca se va solo al anterior: se sale con 🌐.
+GloboMachine *globo_machine_new(bool auto_start);
 void globo_machine_free(GloboMachine *machine);           // acepta NULL
 // Devuelve una máscara de GLOBO_ACTION_*. Un evento que no toca en el estado actual
 // devuelve GLOBO_ACTION_NONE y no cambia el estado.

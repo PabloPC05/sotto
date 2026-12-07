@@ -8,14 +8,13 @@ enum GloboEvent: UInt32 {
     case appear = 0
     case captureStarted = 1
     case captureFailed = 2
-    case tapDone = 3
-    case tapCancel = 4
-    case tapDictate = 5
-    case autoStop = 6
-    case transcriptReady = 7
-    case transcriptEmpty = 8
-    case transcriptFailed = 9
-    case disappear = 10
+    case tapPause = 3
+    case tapResume = 4
+    case autoStop = 5
+    case transcriptReady = 6
+    case transcriptEmpty = 7
+    case transcriptFailed = 8
+    case disappear = 9
 }
 
 enum GloboState: UInt32 {
@@ -23,7 +22,8 @@ enum GloboState: UInt32 {
     case starting = 1
     case recording = 2
     case finishing = 3
-    case error = 4
+    case paused = 4
+    case error = 5
 }
 
 struct GloboActions: OptionSet {
@@ -33,8 +33,7 @@ struct GloboActions: OptionSet {
     static let stopCapture = GloboActions(rawValue: 1 << 1)
     static let discard = GloboActions(rawValue: 1 << 2)
     static let insertText = GloboActions(rawValue: 1 << 3)
-    static let switchKeyboard = GloboActions(rawValue: 1 << 4)
-    static let haptic = GloboActions(rawValue: 1 << 5)
+    static let haptic = GloboActions(rawValue: 1 << 4)
 }
 
 /// La máquina de estados del teclado. Se llama solo desde el hilo principal.
@@ -42,8 +41,8 @@ struct GloboActions: OptionSet {
 final class GloboMachine {
     private let pointer: OpaquePointer
 
-    init?(autoStart: Bool, returnAfterInsert: Bool) {
-        guard let pointer = globo_machine_new(autoStart, returnAfterInsert) else { return nil }
+    init?(autoStart: Bool) {
+        guard let pointer = globo_machine_new(autoStart) else { return nil }
         self.pointer = pointer
     }
 

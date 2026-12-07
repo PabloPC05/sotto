@@ -56,7 +56,10 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
             startWhenLoaded = true
             return
         }
-        webView.evaluateJavaScript("globoStart()") { [weak self] _, error in
+        // `globoStart` es `async`: al devolver una promesa, `evaluateJavaScript` no sabe
+        // convertirla y termina con error. Con `void` el resultado es `undefined` y no hay
+        // error que confundir con un fallo de captura.
+        webView.evaluateJavaScript("void globoStart()") { [weak self] _, error in
             if let error {
                 self?.onEvent?(.failed(error.localizedDescription))
             }
@@ -68,12 +71,6 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
         startWhenLoaded = false
         guard let webView, loaded else { return }
         webView.evaluateJavaScript("globoStop()")
-    }
-
-    /// Tras morir el proceso de WebKit, se tira el web view y se carga otro.
-    func restart() {
-        tearDown()
-        load()
     }
 
     func tearDown() {
@@ -106,8 +103,8 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
         type: WKMediaCaptureType,
         decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void
     ) {
-        // Solo el micrófono; ni cámara ni pantalla.
-        decisionHandler(type == .microphone ? .grant : .deny)
+        // Solo el micrófono y nuestro origen local; ni cámara, ni pantalla, ni otros orígenes.
+        decisionHandler(type == .microphone && origin.host == "globo.local" ? .grant : .deny)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

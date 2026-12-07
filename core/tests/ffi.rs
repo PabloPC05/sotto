@@ -112,9 +112,13 @@ fn audio_tolerates_null() {
     assert!(!unsafe { globo_audio_heard_speech(ptr::null()) });
     assert_eq!(unsafe { globo_audio_elapsed_ms(ptr::null()) }, 0);
 
-    // Objeto válido con el puntero de muestras nulo: no pasa nada.
+    // Objeto válido con el puntero de muestras nulo o count == 0: no pasa nada.
     let audio = globo_audio_new(audio_config(0));
     assert_eq!(unsafe { globo_audio_push(audio, ptr::null(), 10) }, 0);
+    assert_eq!(
+        unsafe { globo_audio_push(audio, ptr::NonNull::<i16>::dangling().as_ptr(), 0) },
+        0
+    );
     assert_eq!(unsafe { globo_audio_elapsed_ms(audio) }, 0);
     assert_eq!(unsafe { globo_audio_level(audio) }, 0.0);
     assert!(!unsafe { globo_audio_heard_speech(audio) });
@@ -218,20 +222,26 @@ fn string_free_tolerates_null() {
 
 #[test]
 fn machine_walks_a_whole_dictation() {
-    let machine = globo_machine_new(true, true);
+    let machine = globo_machine_new(true);
     assert!(!machine.is_null());
     assert_eq!(unsafe { globo_machine_state(machine) }, 0);
     // APPEAR con auto_start: START_CAPTURE.
     assert_eq!(unsafe { globo_machine_handle(machine, 0) }, 1);
     assert_eq!(unsafe { globo_machine_state(machine) }, 1);
     // CAPTURE_STARTED: HAPTIC.
-    assert_eq!(unsafe { globo_machine_handle(machine, 1) }, 32);
+    assert_eq!(unsafe { globo_machine_handle(machine, 1) }, 16);
     assert_eq!(unsafe { globo_machine_state(machine) }, 2);
-    // TAP_DONE: STOP_CAPTURE.
+    // TAP_PAUSE: STOP_CAPTURE.
     assert_eq!(unsafe { globo_machine_handle(machine, 3) }, 2);
     assert_eq!(unsafe { globo_machine_state(machine) }, 3);
-    // TRANSCRIPT_READY: INSERT_TEXT | SWITCH_KEYBOARD.
-    assert_eq!(unsafe { globo_machine_handle(machine, 7) }, 8 | 16);
+    // TRANSCRIPT_READY: nada que hacer, ya está escrito; queda en pausa.
+    assert_eq!(unsafe { globo_machine_handle(machine, 6) }, 0);
+    assert_eq!(unsafe { globo_machine_state(machine) }, 4);
+    // TAP_RESUME: START_CAPTURE, sin salir del teclado.
+    assert_eq!(unsafe { globo_machine_handle(machine, 4) }, 1);
+    assert_eq!(unsafe { globo_machine_state(machine) }, 1);
+    // DISAPPEAR grabando: INSERT_TEXT | DISCARD.
+    assert_eq!(unsafe { globo_machine_handle(machine, 9) }, 8 | 4);
     assert_eq!(unsafe { globo_machine_state(machine) }, 0);
     unsafe { globo_machine_free(machine) };
 }
@@ -242,13 +252,13 @@ fn machine_tolerates_null_and_unknown_events() {
     assert_eq!(unsafe { globo_machine_state(ptr::null()) }, 0);
     unsafe { globo_machine_free(ptr::null_mut()) };
 
-    let machine = globo_machine_new(false, false);
+    let machine = globo_machine_new(false);
     assert_eq!(unsafe { globo_machine_handle(machine, 99) }, 0);
     assert_eq!(unsafe { globo_machine_state(machine) }, 0);
     // Sin auto_start, aparecer no graba.
     assert_eq!(unsafe { globo_machine_handle(machine, 0) }, 0);
     assert_eq!(unsafe { globo_machine_state(machine) }, 0);
-    // Dictar sí.
-    assert_eq!(unsafe { globo_machine_handle(machine, 5) }, 1);
+    // Seguir dictando sí.
+    assert_eq!(unsafe { globo_machine_handle(machine, 4) }, 1);
     unsafe { globo_machine_free(machine) };
 }

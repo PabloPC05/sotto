@@ -27,9 +27,9 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Globo usa el micrófono para dictar. La voz se transcribe en el iPhone y no se envía ni se guarda.</string>
+	<string>Globo graba tu voz solo mientras dictas con su teclado, para pasarla a texto en el propio iPhone. El audio no se guarda ni se envía a ningún sitio.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Globo usa el reconocimiento de voz de Apple, en el propio iPhone, para pasar tu voz a texto.</string>
+	<string>Globo pasa a texto lo que dictas con el reconocimiento de voz de Apple, que funciona en el propio iPhone. Nada de lo que digas sale del dispositivo.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UILaunchScreen</key>

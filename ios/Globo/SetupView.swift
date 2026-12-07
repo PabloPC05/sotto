@@ -7,6 +7,14 @@ struct SetupView: View {
     @StateObject private var setup = SetupModel()
     @State private var testText = ""
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// Lo que la guía 5.1.1 pide decir claro: qué se recoge (nada) y qué se hace con la voz.
+    private static let privacyNotes = [
+        "Todo pasa en el iPhone: tu voz se transcribe con el reconocimiento de Apple en el propio teléfono y el audio se tira al terminar.",
+        "Globo no usa la red, no guarda audio, no recoge lo que escribes y no tiene publicidad ni seguimiento.",
+        "El teclado no se usa en los campos de contraseña ni de teléfono: de eso se encarga iOS."
+    ]
 
     var body: some View {
         NavigationStack {
@@ -16,8 +24,8 @@ struct SetupView: View {
                         done: setup.microphone,
                         title: "Micrófono",
                         detail: setup.microphone
-                            ? "Concedido."
-                            : "Globo necesita el micrófono para dictar. Nada de lo que digas sale del iPhone.",
+                            ? "Concedido. La voz se transcribe en el propio iPhone."
+                            : "Hace falta para dictar. Nada de lo que digas sale del iPhone.",
                         actionTitle: setup.microphone ? nil : "Permitir"
                     ) {
                         setup.requestMicrophone()
@@ -28,7 +36,7 @@ struct SetupView: View {
                             done: setup.state(of: language) == .installed,
                             title: "Idioma: \(SetupModel.name(of: language))",
                             detail: setup.detail(of: language),
-                            actionTitle: setup.canDownload(language) ? "Descargar" : nil
+                            actionTitle: setup.actionTitle(for: language)
                         ) {
                             Task { await setup.download(language) }
                         }
@@ -36,12 +44,29 @@ struct SetupView: View {
 
                     StepRow(
                         done: false,
-                        title: "Teclado y Acceso completo",
-                        detail: "Ajustes › General › Teclado › Teclados › Añadir teclado › Globo, y activa «Permitir acceso completo».",
+                        title: "Añadir el teclado",
+                        detail: "Ajustes › General › Teclado › Teclados › Añadir teclado › Globo. Al cambiar con 🌐 empieza a dictar y lo que dices se escribe según lo dices; ⏸ lo pausa sin salir del teclado.",
                         actionTitle: "Abrir Ajustes"
                     ) {
                         openSettings()
                     }
+
+                    StepRow(
+                        done: false,
+                        title: "Permitir acceso completo",
+                        detail: "Es lo que deja al teclado llegar al micrófono. Sin él no puede dictar; lo dice en una línea y la 🌐 sigue ahí para volver a tu teclado.",
+                        actionTitle: "Abrir Ajustes"
+                    ) {
+                        openSettings()
+                    }
+                }
+
+                Section {
+                    ForEach(Self.privacyNotes, id: \.self) { note in
+                        Text(note).font(.footnote).foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Privacidad")
                 }
 
                 Section("Ajustes") {
@@ -52,9 +77,8 @@ struct SetupView: View {
                     .pickerStyle(.segmented)
 
                     Toggle("Empezar a grabar al aparecer", isOn: $settings.autoStart)
-                    Toggle("Volver al teclado anterior al terminar", isOn: $settings.returnAfterInsert)
 
-                    Picker("Cortar solo tras un silencio", selection: $settings.silenceStopMs) {
+                    Picker("Pausar solo tras un silencio", selection: $settings.silenceStopMs) {
                         Text("No").tag(0)
                         Text("1,5 s").tag(1500)
                         Text("2,5 s").tag(2500)
@@ -72,6 +96,11 @@ struct SetupView: View {
             .navigationTitle("Globo")
             .task {
                 await setup.refresh()
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                guard newPhase == .active else { return }
+                settings.reload()
+                Task { await setup.refresh() }
             }
         }
     }

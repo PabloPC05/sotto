@@ -9,7 +9,6 @@ enum GloboPreferenceKey {
         ?? "group.com.ppardocotos.globo.beta"
     static let language = "language"
     static let autoStart = "autoStart"
-    static let returnAfterInsert = "returnAfterInsert"
     static let silenceStopMs = "silenceStopMs"
     static let spokenPunctuation = "spokenPunctuation"
     static let microphoneAllowed = "microphoneAllowed"
@@ -18,14 +17,12 @@ enum GloboPreferenceKey {
 struct GloboPreferences {
     var language: String
     var autoStart: Bool
-    var returnAfterInsert: Bool
     var silenceStopMs: Int
     var spokenPunctuation: Bool
 
     static let standard = GloboPreferences(
         language: "es-ES",
         autoStart: true,
-        returnAfterInsert: true,
         silenceStopMs: 0,
         spokenPunctuation: true
     )
@@ -46,9 +43,6 @@ struct GloboPreferences {
         if defaults.object(forKey: GloboPreferenceKey.autoStart) != nil {
             preferences.autoStart = defaults.bool(forKey: GloboPreferenceKey.autoStart)
         }
-        if defaults.object(forKey: GloboPreferenceKey.returnAfterInsert) != nil {
-            preferences.returnAfterInsert = defaults.bool(forKey: GloboPreferenceKey.returnAfterInsert)
-        }
         if defaults.object(forKey: GloboPreferenceKey.silenceStopMs) != nil {
             preferences.silenceStopMs = defaults.integer(forKey: GloboPreferenceKey.silenceStopMs)
         }
@@ -62,7 +56,6 @@ struct GloboPreferences {
         guard let defaults = UserDefaults(suiteName: GloboPreferenceKey.appGroup) else { return }
         defaults.set(language, forKey: GloboPreferenceKey.language)
         defaults.set(autoStart, forKey: GloboPreferenceKey.autoStart)
-        defaults.set(returnAfterInsert, forKey: GloboPreferenceKey.returnAfterInsert)
         defaults.set(silenceStopMs, forKey: GloboPreferenceKey.silenceStopMs)
         defaults.set(spokenPunctuation, forKey: GloboPreferenceKey.spokenPunctuation)
     }
