@@ -1,17 +1,12 @@
 name: TestFlight
 
-# Sube a TestFlight cada push a main que toque la app. Firma automática de Xcode con una
-# clave de App Store Connect (rol Admin): ella crea el certificado de distribución,
-# registra el bundle id del teclado y el App Group, y hace los perfiles.
+# Sube a TestFlight a mano (Actions › TestFlight › Run workflow). Firma automática de Xcode
+# con una clave de App Store Connect (rol Admin) en los secretos ASC_KEY_ID, ASC_ISSUER_ID,
+# ASC_KEY_P8 y APPLE_TEAM_ID: ella crea el certificado de distribución, registra el bundle id
+# del teclado y el App Group, y hace los perfiles. Sin esos secretos no hay nada que hacer,
+# así que no se lanza sola en cada push; mientras tanto se sube desde Xcode en el Mac.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "core/**"
-      - "ios/**"
-      - "scripts/**"
-      - ".github/workflows/testflight.yml"
 
 concurrency:
   group: testflight
@@ -99,6 +94,8 @@ jobs:
 
       - name: Exportar y subir a TestFlight
         id: upload
+        # Si falla, lo intenta el paso de altool; el job solo acaba en rojo si fallan los dos.
+        continue-on-error: true
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}

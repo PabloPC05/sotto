@@ -276,14 +276,17 @@ nada, corta; con TRANSCRIPT_EMPTY la app dice «No te he oído»).
 
 ## TestFlight (`.github/workflows/testflight.yml`)
 
-Se lanza a mano (`workflow_dispatch`) y en cada push a `main` que cambie `core/`, `ios/`,
-`scripts/` o el workflow. Archiva en Release con el `DEVELOPMENT_TEAM` del secreto y
+Hoy se sube desde Xcode en el Mac (Product › Archive › Distribute App › TestFlight), con la
+cuenta del equipo iniciada en Xcode; la primera subida crea la ficha de la app en App Store
+Connect. Este workflow es la alternativa sin Mac y solo se lanza a mano
+(`workflow_dispatch`), porque necesita una clave de App Store Connect de administrador que
+hoy no hay; sin ella fallaría en cada push. Archiva en Release con el `DEVELOPMENT_TEAM` del secreto y
 `CURRENT_PROJECT_VERSION` = número de ejecución del workflow (cada subida es un build
 nuevo), y sube el `.ipa` con `xcodebuild -exportArchive` y `destination: upload`; si esa
-subida falla, exporta el `.ipa` y lo sube con `xcrun altool`. Cuatro secretos: `ASC_KEY_ID`,
+subida falla (`continue-on-error`), exporta el `.ipa` y lo sube con `xcrun altool`. Cuatro secretos: `ASC_KEY_ID`,
 `ASC_ISSUER_ID`, `ASC_KEY_P8` (el `.p8` en PEM) y `APPLE_TEAM_ID`. La ficha de la app en
-App Store Connect tiene que existir de antes: se crea una vez a mano en la web, porque la
-API de Apple no puede crear apps.
+App Store Connect tiene que existir de antes (la crea la primera subida desde Xcode, o se
+crea a mano en la web: la API de Apple no puede crear apps).
 
 ## Fuera de alcance (para que siga siendo ligero)
 
