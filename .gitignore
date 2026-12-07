@@ -1,0 +1,11 @@
+# Rust
+/core/target/
+# Xcode (el proyecto lo genera XcodeGen desde ios/project.yml)
+/ios/*.xcodeproj/
+/ios/build/
+/ios/Frameworks/
+/ios/Local.xcconfig
+xcuserdata/
+DerivedData/
+*.xcuserstate
+.DS_Store

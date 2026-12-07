@@ -1,0 +1,4 @@
+module GloboCore {
+    header "globo.h"
+    export *
+}

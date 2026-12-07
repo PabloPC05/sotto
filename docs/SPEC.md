@@ -1,0 +1,267 @@
+# Especificación de Globo
+
+Globo es un teclado de dictado para iPhone, ligero, inspirado en el teclado de
+[hex](https://github.com/anomalyco/hex) (MIT). La diferencia que justifica el proyecto:
+**al cambiar a Globo con el botón del globo, empieza a grabar al instante**, sin pulsar
+«Dictar». Se termina con ✓, el texto se escribe donde está el cursor y el iPhone vuelve
+solo al teclado de antes.
+
+Por qué no basta con hex: su teclado completo (el que trae por defecto) no tiene
+arranque automático, solo la barra de dictado; y su modo «al cambiar» adivina si has
+cambiado de teclado y falla justo en el caso normal (el primer cambio a hex en un campo
+que abrió otro teclado), además de esperar 0,8 s. Ver `ios/docs/keyboard.md`, sección
+«Auto-start», en el repo de hex.
+
+## Flujo
+
+1. Estás escribiendo con el teclado de Apple. Pulsas 🌐 y sale Globo.
+2. Globo pide el micro nada más aparecer. Mientras no llega audio enseña «Abriendo
+   micro…»; con el primer búfer real pasa a «Escuchando», con un toque háptico, el
+   medidor de nivel y el tiempo. Lo que va entendiendo se ve en una línea, en gris.
+3. Pulsas ✓ (o, si está activado, Globo corta solo tras un silencio). Cierra el micro,
+   termina la transcripción, la formatea según lo que hay antes y después del cursor
+   y la inserta.
+4. Vuelve al teclado anterior (`advanceToNextInputMode()`), salvo que se desactive.
+5. ✕ en cualquier momento tira lo grabado y también vuelve al teclado anterior.
+6. Si sales de Globo mientras graba (pulsando 🌐 otra vez o cerrando el teclado), se
+   descarta todo; no se puede insertar texto en un teclado que ya no está.
+
+Como vuelve solo al teclado anterior, Globo casi nunca se queda como teclado actual, y
+«empezar al aparecer» equivale a «empezar al cambiar a él». Si un campo se abre con
+Globo ya elegido, también empieza a grabar; es lo esperado.
+
+## Arquitectura
+
+| Pieza | Lenguaje | Qué hace |
+| --- | --- | --- |
+| `core/` | Rust, sin dependencias | Corte por silencio y medidor, formato del texto, máquina de estados del teclado. Se prueba en Linux con `cargo test`. |
+| `core/include/globo.h` | C | El contrato entre Rust y Swift. Es la fuente de verdad. |
+| `ios/GloboKeyboard/` | Swift + UIKit | La extensión de teclado: interfaz, captura de audio, reconocimiento de voz de Apple, llamadas al núcleo. |
+| `ios/Globo/` | Swift + SwiftUI | La app contenedora: puesta en marcha, permisos, descarga del idioma, ajustes y un campo de prueba. |
+| `ios/project.yml` | XcodeGen | Genera `Globo.xcodeproj` (no se versiona). |
+| `scripts/build-xcframework.sh` | bash | Compila el núcleo para iPhone y simulador y crea `ios/Frameworks/GloboCore.xcframework`. |
+
+Lo que tiene que estar en Swift es lo que solo existe en Swift: la clase del teclado
+(`UIInputViewController`), WebKit y `SpeechAnalyzer`. Todo lo demás va al núcleo en Rust.
+
+Requisitos: iOS 26.0 o posterior (por `SpeechAnalyzer`), Xcode 26, iPhone.
+
+## Núcleo en Rust (`core/`)
+
+Sin dependencias externas. Módulos sugeridos: `audio.rs`, `format.rs`, `machine.rs` y
+`ffi.rs` (solo las funciones `extern "C"`, finas, que validan punteros y delegan).
+Ninguna función exportada puede entrar en pánico hacia C: punteros nulos y UTF-8
+inválido se toleran (se trata como vacío). `cargo clippy -- -D warnings` limpio.
+
+### Audio (`GloboAudio`)
+
+- Entrada: PCM16 mono a `sample_rate`.
+- Por bloques de 20 ms: energía RMS en dBFS. Es voz si supera un umbral adaptativo:
+  ruido de fondo estimado (mínimo seguido, que sube despacio) + 12 dB, con un mínimo
+  absoluto de -50 dBFS. Hace falta voz en al menos 3 bloques seguidos (60 ms) para dar
+  `heard_speech`.
+- `level`: 0..1 a partir del dBFS (-60 → 0, -10 → 1), con subida rápida y bajada lenta
+  (ataque ~1 bloque, caída ~300 ms), para un medidor que no tiemble.
+- Veredictos según la cabecera; con el valor 0, cada corte está desactivado. Un corte
+  devuelto se mantiene en las siguientes llamadas.
+- `elapsed_ms` según las muestras metidas, no según el reloj.
+- Pruebas con señales sintéticas: silencio, ruido blanco bajo, tono o ruido fuerte
+  simulando voz, voz y luego silencio, ruido de fondo que sube, bloques de tamaños
+  raros (1, 7, 1024, 4096 muestras).
+
+### Formato del texto (`globo_format`)
+
+Entrada: la transcripción final de Apple, ya con mayúsculas y puntuación casi siempre.
+Salida: lo que se inserta. Reglas, en este orden:
+
+1. Recortar espacios, juntar espacios repetidos (sin tocar saltos de línea).
+2. Puntuación hablada, si `spoken_punctuation` (español e inglés; el idioma sale de
+   `language`, y si no es `es` ni `en`, este paso no hace nada):
+   - Español: «coma», «punto y coma», «dos puntos», «punto y seguido», «punto y aparte»
+     (→ `.` + salto de línea), «punto final», «punto», «signo de interrogación» /
+     «abrir interrogación» / «cerrar interrogación», «signo de exclamación» / «abrir
+     exclamación» / «cerrar exclamación», «puntos suspensivos», «abrir comillas» /
+     «cerrar comillas», «abrir paréntesis» / «cerrar paréntesis», «guion», «nueva
+     línea», «nuevo párrafo».
+   - Inglés: «comma», «period», «full stop», «question mark», «exclamation mark» /
+     «exclamation point», «colon», «semicolon», «ellipsis», «open quote» / «close
+     quote», «open paren» / «close paren», «dash», «hyphen», «new line», «new paragraph».
+   - Sin distinguir mayúsculas, y absorbiendo la coma o el punto que el reconocedor
+     haya pegado al nombre («hola, coma, adiós» → «hola, adiós»; nunca «,,»).
+   - Salvaguardas para no romper prosa: no se convierte si va detrás de un artículo,
+     posesivo o demostrativo («el punto», «un punto», «mi coma», «the period», «a
+     comma») ni si sigue «de»/«of» («punto de vista», «period of time»). «punto» y
+     «period» solos solo se convierten al final del texto o seguidos de una palabra
+     que empiece en mayúscula.
+   - Tras convertir: sin espacio antes de `, . ; : ? ! … ) »` ni después de `( ¿ ¡ «`, un
+     espacio después de `, ; :` y de los finales de frase si sigue texto, y mayúscula
+     tras `. ? ! …` y tras un salto de línea.
+3. Mayúscula inicial si el cursor está al principio de una frase: `context_before`
+   vacío, o que acaba (ignorando espacios) en `. ? ! …` o en salto de línea. No se pone
+   minúscula en mitad de frase (estropearía nombres propios).
+4. Espacio delante si `context_before` no está vacío y no acaba en espacio, salto de
+   línea, `( ¿ ¡ « " '` ni `/`, y el texto no empieza por `, . ; : ? ! …`.
+5. Espacio detrás si `context_after` empieza por letra o número.
+6. Si después de todo queda vacío o solo signos sin letras ni números, devolver "".
+
+Pruebas de tabla para cada regla y cada salvaguarda, en los dos idiomas, con cadenas
+con tildes, ñ, emoji y saltos de línea.
+
+### Máquina de estados (`GloboMachine`)
+
+Estados y eventos de la cabecera. Transiciones (lo que no aparece no hace nada):
+
+| Estado | Evento | Nuevo estado | Acciones |
+| --- | --- | --- | --- |
+| IDLE, ERROR | APPEAR | STARTING si `auto_start`, si no igual | START_CAPTURE si `auto_start` |
+| IDLE, ERROR | TAP_DICTATE | STARTING | START_CAPTURE |
+| STARTING | CAPTURE_STARTED | RECORDING | HAPTIC |
+| STARTING, RECORDING | CAPTURE_FAILED | ERROR | DISCARD |
+| STARTING | TAP_DONE | IDLE | DISCARD (aún no había audio) |
+| RECORDING | TAP_DONE, AUTO_STOP | FINISHING | STOP_CAPTURE |
+| STARTING, RECORDING, FINISHING | TAP_CANCEL | IDLE | DISCARD, + SWITCH_KEYBOARD si `return_after_insert` |
+| IDLE, ERROR | TAP_CANCEL | IDLE | SWITCH_KEYBOARD si `return_after_insert` |
+| FINISHING | TRANSCRIPT_READY | IDLE | INSERT_TEXT, + SWITCH_KEYBOARD si `return_after_insert` |
+| FINISHING | TRANSCRIPT_EMPTY | IDLE | ninguna (la app dice «No te he oído») |
+| FINISHING | TRANSCRIPT_FAILED | ERROR | ninguna |
+| STARTING, RECORDING, FINISHING | DISAPPEAR | IDLE | DISCARD |
+| IDLE, ERROR | DISAPPEAR | igual | ninguna |
+
+Pruebas: la tabla entera, más los eventos que no tocan en cada estado (devuelven NONE
+y no cambian nada) y un evento desconocido (número fuera de rango).
+
+## Teclado (`ios/GloboKeyboard/`)
+
+`KeyboardViewController: UIInputViewController`, solo UIKit (nada de SwiftUI en la
+extensión: memoria). Límite de memoria de un teclado: unos 60-90 MB; mantenerlo bajo.
+
+### Interfaz
+
+Alto fijo de unos 200 pt, colores del sistema (claro y oscuro), textos en español.
+
+- Arriba: una línea con lo que va entendiendo (texto provisional en gris, se corta por
+  la izquierda si no cabe) o el mensaje de estado («Abriendo micro…», «Escuchando»,
+  «Transcribiendo…», «No te he oído», el error).
+- Centro: medidor de nivel (unas barras o un círculo que late con `globo_audio_level`,
+  a 30 fps como mucho con `CADisplayLink`) y el tiempo `0:07`.
+- Abajo: ✕ (cancelar), ✓ grande (terminar e insertar), ⌫ (borrar, se repite si se
+  mantiene) y ↵ (salto de línea / `returnKeyType`). En reposo o error, el ✓ se convierte
+  en «Dictar». Una pastilla `ES`/`EN` cambia el idioma (se guarda en los ajustes; si
+  cambia mientras graba, se reinicia la captura).
+- Si `needsInputModeSwitchKey` es true (iPhone con botón de inicio), un botón 🌐 con
+  `handleInputModeList(from:with:)`.
+
+### Captura de audio
+
+iOS no deja grabar con `AVAudioSession`/`AVAudioEngine` dentro de un teclado. Hex lo
+resuelve con un `WKWebView` oculto que llama a `getUserMedia` (en el repo de hex:
+`ios/HEXKeyboard/KeyboardWebCapture.swift`, MIT; se puede adaptar citándolo). Lo
+esencial:
+
+- `WKWebViewConfiguration` con `allowsInlineMediaPlayback = true` y
+  `mediaTypesRequiringUserActionForPlayback = []`; vista de 2×2 pt, `alpha` 0.02,
+  añadida a la jerarquía del teclado; `loadHTMLString(pagina, baseURL:
+  URL(string: "https://globo.local/"))` para que sea contexto seguro.
+- `WKUIDelegate.webView(_:requestMediaCapturePermissionFor:initiatedByFrame:type:decisionHandler:)`
+  concede solo `.microphone`.
+- La página: `getUserMedia({audio: {channelCount: 1, echoCancellation: false,
+  noiseSuppression: false, autoGainControl: false}})`, `AudioContext({sampleRate: 16000})`,
+  `ScriptProcessor` de 1024 muestras, Float32 → Int16, base64, y `postMessage` por un
+  `WKScriptMessageHandler` (`{type: "started"}`, `{type: "pcm", data}`,
+  `{type: "error", message}`, `{type: "stopped"}`). Al parar, `track.stop()` en todas
+  las pistas para que se apague el punto naranja.
+- Para que arranque rápido: crear el web view y cargar la página en `viewDidLoad`, sin
+  pedir el micro; en `viewWillAppear` mandar el evento APPEAR y, si la máquina pide
+  START_CAPTURE, llamar a `start()` (si la página aún no ha cargado, arrancar al
+  terminar de cargar).
+- Si el proceso de WebKit muere (`webViewWebContentProcessDidTerminate`), recrear el
+  web view y tratarlo como CAPTURE_FAILED si estaba grabando.
+- Hace falta Acceso completo (`RequestsOpenAccess = true`; comprobar `hasFullAccess`) y
+  el permiso de micrófono concedido desde la app contenedora. Sin cualquiera de los dos,
+  CAPTURE_FAILED con un mensaje que diga qué falta y que se arregla en la app Globo.
+
+Cada búfer PCM: a `globo_audio_push` (si devuelve un corte, evento AUTO_STOP) y al
+reconocedor.
+
+### Reconocimiento de voz
+
+`SpeechAnalyzer` + `SpeechTranscriber` de iOS 26, en el propio teclado, en el
+dispositivo. Referencia de uso en hex: `ios/HEXKeyboard/AppleLiveTranscriber.swift` y
+`ios/HEXShared/AppleSpeechModule.swift`.
+
+- `SpeechTranscriber(locale:transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [])`
+  con el locale del ajuste (`SpeechTranscriber.supportedLocale(equivalentTo:)`). Si
+  `SpeechTranscriber.isAvailable` es false o no soporta el idioma, `DictationTranscriber`.
+- En START_CAPTURE se crea el analizador y su `AsyncStream<AnalyzerInput>`; cada búfer
+  se convierte de Int16 16 kHz mono a `SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith:)`
+  con `AVAudioConverter` y se mete al stream. Los resultados provisionales van a la
+  línea de arriba; los finales se van acumulando.
+- En STOP_CAPTURE: `finish()` del stream, `finalizeAndFinishThroughEndOfInput()`, y con
+  el texto final acumulado: vacío → TRANSCRIPT_EMPTY; si no → `globo_format` con
+  `documentContextBeforeInput`/`AfterInput` → TRANSCRIPT_READY → la acción INSERT_TEXT
+  hace `textDocumentProxy.insertText`.
+- En DISCARD: cancelar la tarea del analizador y tirar lo acumulado.
+- Si el modelo del idioma no está instalado (`AssetInventory.status`), CAPTURE_FAILED
+  con «Abre Globo para descargar el español» (la descarga se hace en la app).
+- Nada de audio a disco ni a la red.
+
+## App contenedora (`ios/Globo/`)
+
+SwiftUI, una sola pantalla con lista:
+
+- **Puesta en marcha**, con una marca verde en lo que ya está hecho:
+  1. Permitir el micrófono (`AVAudioApplication.requestRecordPermission`).
+  2. Descargar el idioma (`AssetInventory.assetInstallationRequest(supporting:)` →
+     `downloadAndInstall()`, con progreso), para el idioma elegido.
+  3. Añadir el teclado: Ajustes › General › Teclado › Teclados › Añadir › Globo, y
+     activar «Permitir acceso completo». Botón que abre `UIApplication.openSettingsURLString`.
+- **Ajustes** (en el App Group, ver abajo): idioma, volver al teclado anterior, cortar
+  solo tras un silencio (No / 1,5 s / 2,5 s), puntuación hablada, empezar a grabar al
+  aparecer.
+- **Prueba**: un `TextField` para probar el teclado sin salir de la app.
+
+## Ajustes compartidos
+
+`UserDefaults(suiteName: "group.com.ppardocotos.globo")`, leídos por el teclado en cada
+`viewWillAppear` (con Acceso completo puede leer el App Group).
+
+| Clave | Tipo | Por defecto |
+| --- | --- | --- |
+| `language` | String | `es-ES` (`en-US` es la otra opción) |
+| `autoStart` | Bool | true |
+| `returnAfterInsert` | Bool | true |
+| `silenceStopMs` | Int | 0 (no corta solo) |
+| `spokenPunctuation` | Bool | true |
+
+`max_duration_ms` fijo en 120000 y `no_speech_timeout_ms` en 8000 (si en 8 s no se oye
+nada, corta; con TRANSCRIPT_EMPTY la app dice «No te he oído»).
+
+## Identificadores y firma
+
+- App: `com.ppardocotos.globo`; teclado: `com.ppardocotos.globo.keyboard`; App Group:
+  `group.com.ppardocotos.globo`.
+- `DEVELOPMENT_TEAM` vacío en el repo; cada uno lo pone en `ios/Local.xcconfig` (no se
+  versiona), que `ios/Config/Base.xcconfig` incluye con `#include? "../Local.xcconfig"`.
+
+## CI (`.github/workflows/ci.yml`)
+
+- `core` (ubuntu-latest): `cargo fmt --check`, `cargo clippy -- -D warnings`,
+  `cargo test`, y `cargo build --release --target aarch64-apple-ios`.
+- `ios` (macos-26; si esa imagen no existe, macos-15 con Xcode 26 elegido con
+  `xcode-select`): rustup con los targets de iOS, `scripts/build-xcframework.sh`,
+  `brew install xcodegen`, `xcodegen generate` en `ios/`, y `xcodebuild build` del
+  esquema `Globo` para `generic/platform=iOS Simulator` con `CODE_SIGNING_ALLOWED=NO`.
+  Solo cuando cambian `core/`, `ios/`, `scripts/` o el propio workflow (los minutos de
+  macOS cuestan en un repo privado).
+
+## Fuera de alcance (para que siga siendo ligero)
+
+Teclado QWERTY, autocorrección, estilos de texto, traducción, modelos propios
+(Parakeet, Whisper), sesión caliente en la app, Live Activity, widgets, Atajos,
+analítica, red. Nada de dependencias de Swift Package Manager.
+
+## Lo que solo se prueba en un iPhone
+
+El micrófono dentro del teclado, el punto naranja, el cambio con 🌐, el regreso al
+teclado anterior y la memoria del teclado. El simulador solo demuestra que compila y
+que la interfaz se dibuja.

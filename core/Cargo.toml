@@ -1,0 +1,20 @@
+[package]
+name = "globo-core"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Núcleo de Globo: corte por silencio, formato del texto y máquina de estados del teclado"
+publish = false
+
+[lib]
+name = "globo_core"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
