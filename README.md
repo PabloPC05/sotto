@@ -40,6 +40,9 @@ construye el xcframework, genera el proyecto con XcodeGen y compila la app y el 
 para el simulador. Solo se ejecuta cuando cambian `core/`, `ios/`, `scripts/` o el propio
 workflow.
 
+Un push a `main` que toque la app se publica solo en TestFlight
+(`.github/workflows/testflight.yml`).
+
 Lo que la CI no puede demostrar, porque hace falta un iPhone: el micrófono dentro del
 teclado, el cambio con 🌐, el regreso al teclado anterior y la memoria de la extensión.
 

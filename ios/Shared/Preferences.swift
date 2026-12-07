@@ -4,7 +4,9 @@ import Foundation
 /// El teclado los lee en cada `viewWillAppear`; sin Acceso completo no ve el App Group
 /// y se queda con los valores por defecto.
 enum GloboPreferenceKey {
-    static let appGroup = "group.com.ppardocotos.globo"
+    /// Del Info.plist (`GLOBO_APP_GROUP` en `Base.xcconfig`), el mismo en la app y el teclado.
+    static let appGroup = Bundle.main.object(forInfoDictionaryKey: "GloboAppGroup") as? String
+        ?? "group.com.ppardocotos.globo.beta"
     static let language = "language"
     static let autoStart = "autoStart"
     static let returnAfterInsert = "returnAfterInsert"

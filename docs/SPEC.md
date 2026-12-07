@@ -225,8 +225,9 @@ SwiftUI, una sola pantalla con lista:
 
 ## Ajustes compartidos
 
-`UserDefaults(suiteName: "group.com.ppardocotos.globo")`, leídos por el teclado en cada
-`viewWillAppear` (con Acceso completo puede leer el App Group).
+`UserDefaults(suiteName: "group.com.ppardocotos.globo.beta")` (sale de la clave
+`GloboAppGroup` del Info.plist; ver «Identificadores y firma»), leídos por el teclado en
+cada `viewWillAppear` (con Acceso completo puede leer el App Group).
 
 | Clave | Tipo | Por defecto |
 | --- | --- | --- |
@@ -246,10 +247,21 @@ nada, corta; con TRANSCRIPT_EMPTY la app dice «No te he oído»).
 
 ## Identificadores y firma
 
-- App: `com.ppardocotos.globo`; teclado: `com.ppardocotos.globo.keyboard`; App Group:
-  `group.com.ppardocotos.globo`.
-- `DEVELOPMENT_TEAM` vacío en el repo; cada uno lo pone en `ios/Local.xcconfig` (no se
-  versiona), que `ios/Config/Base.xcconfig` incluye con `#include? "../Local.xcconfig"`.
+- App: `com.ppardocotos.globo.beta`; teclado: `com.ppardocotos.globo.beta.keyboard`; App
+  Group: `group.com.ppardocotos.globo.beta`. El `.beta` es porque viven en un equipo de
+  desarrollador prestado; los nombres sin sufijo quedan libres para una cuenta propia.
+- Solo se escriben en dos variables de `ios/Config/Base.xcconfig`: `GLOBO_BUNDLE_ID` (el
+  del teclado es `$(GLOBO_BUNDLE_ID).keyboard`) y `GLOBO_APP_GROUP`, que usan los
+  entitlements y, ya resuelto, la clave `GloboAppGroup` de los dos Info.plist (de ahí la
+  lee `GloboPreferenceKey.appGroup`). Para cambiar de cuenta se tocan esas dos líneas.
+- Firma: `CODE_SIGN_STYLE = Automatic` en los dos targets y `DEVELOPMENT_TEAM` vacío en el
+  repo; cada uno lo pone en `ios/Local.xcconfig` (no se versiona), que `Base.xcconfig`
+  incluye con `#include? "../Local.xcconfig"`. En CI, `xcodebuild` recibe el equipo por
+  línea de órdenes y se autentica con una clave de App Store Connect (rol Admin) más
+  `-allowProvisioningUpdates`: así crea el certificado de distribución, registra el bundle
+  id del teclado y el App Group, y hace los perfiles.
+- `ITSAppUsesNonExemptEncryption` = false en el Info.plist de la app, para que TestFlight
+  no pregunte por la exportación de cifrado.
 
 ## CI (`.github/workflows/ci.yml`)
 
@@ -261,6 +273,17 @@ nada, corta; con TRANSCRIPT_EMPTY la app dice «No te he oído»).
   esquema `Globo` para `generic/platform=iOS Simulator` con `CODE_SIGNING_ALLOWED=NO`.
   Solo cuando cambian `core/`, `ios/`, `scripts/` o el propio workflow (los minutos de
   macOS cuestan en un repo privado).
+
+## TestFlight (`.github/workflows/testflight.yml`)
+
+Se lanza a mano (`workflow_dispatch`) y en cada push a `main` que cambie `core/`, `ios/`,
+`scripts/` o el workflow. Archiva en Release con el `DEVELOPMENT_TEAM` del secreto y
+`CURRENT_PROJECT_VERSION` = número de ejecución del workflow (cada subida es un build
+nuevo), y sube el `.ipa` con `xcodebuild -exportArchive` y `destination: upload`; si esa
+subida falla, exporta el `.ipa` y lo sube con `xcrun altool`. Cuatro secretos: `ASC_KEY_ID`,
+`ASC_ISSUER_ID`, `ASC_KEY_P8` (el `.p8` en PEM) y `APPLE_TEAM_ID`. La ficha de la app en
+App Store Connect tiene que existir de antes: se crea una vez a mano en la web, porque la
+API de Apple no puede crear apps.
 
 ## Fuera de alcance (para que siga siendo ligero)
 
