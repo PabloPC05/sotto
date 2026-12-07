@@ -22,8 +22,6 @@ struct GloboPalette {
         )
     }
 
-    /// El cristal de iOS detrás del teclado, por si el sistema no lo pinta.
-    var glass: UIColor { isDark ? Self.rgb(0x17181A) : Self.rgb(0xDFE1E6) }
     /// Una tecla de letra: blanca de día, cristal clara de noche.
     var keyFill: UIColor { isDark ? UIColor(white: 1, alpha: 0.16) : .white }
     /// Una tecla de función (⇧, ⌫, 123, 🌐): gris sobre el cristal.
@@ -45,8 +43,6 @@ struct GloboPalette {
     var wellFill: UIColor { isDark ? UIColor(white: 0, alpha: 0.22) : UIColor(white: 0, alpha: 0.055) }
 
     static let cornerRadius: CGFloat = 8.5
-    /// El radio de un keycap pequeño y redondo (✕, ✓).
-    static let roundRadius: CGFloat = 19
 }
 
 extension CGContext {
@@ -102,13 +98,6 @@ final class GloboKeyButton: UIControl {
     var isRound = false {
         didSet { setNeedsDisplay() }
     }
-
-    /// La tecla de texto que escribe esta tecla, si escribe algo.
-    var char: String?
-    /// La vocal con tilde que sale al mantenerla pulsada.
-    var accent: String?
-    /// Es una letra: ⇧ la pone en mayúscula.
-    var isLetter = false
 
     var palette = GloboPalette(isDark: false) {
         didSet { setNeedsDisplay() }

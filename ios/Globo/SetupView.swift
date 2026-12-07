@@ -7,6 +7,7 @@ struct SetupView: View {
     @StateObject private var setup = SetupModel()
     @State private var testText = ""
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
 
     /// Lo que la guía 5.1.1 pide decir claro: qué se recoge (nada) y qué se hace con la voz.
     private static let privacyNotes = [
@@ -35,7 +36,7 @@ struct SetupView: View {
                             done: setup.state(of: language) == .installed,
                             title: "Idioma: \(SetupModel.name(of: language))",
                             detail: setup.detail(of: language),
-                            actionTitle: setup.canDownload(language) ? "Descargar" : nil
+                            actionTitle: setup.actionTitle(for: language)
                         ) {
                             Task { await setup.download(language) }
                         }
@@ -96,6 +97,11 @@ struct SetupView: View {
             .navigationTitle("Globo")
             .task {
                 await setup.refresh()
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                guard newPhase == .active else { return }
+                settings.reload()
+                Task { await setup.refresh() }
             }
         }
     }

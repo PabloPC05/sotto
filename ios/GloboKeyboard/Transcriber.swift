@@ -152,9 +152,20 @@ final class Transcriber {
                 await analyzer.cancelAndFinishNow()
                 return
             }
+            let converter: AVAudioConverter?
+            if format == self.inputFormat {
+                converter = nil
+            } else {
+                guard let created = AVAudioConverter(from: self.inputFormat, to: format) else {
+                    await analyzer.cancelAndFinishNow()
+                    self.fail("No hay un formato de audio compatible.")
+                    return
+                }
+                converter = created
+            }
             self.analyzer = analyzer
             self.analyzerFormat = format
-            self.converter = format == self.inputFormat ? nil : AVAudioConverter(from: self.inputFormat, to: format)
+            self.converter = converter
             self.reading = Task { [weak self] in
                 await self?.consume(module)
             }
@@ -164,6 +175,7 @@ final class Transcriber {
                 self.fail("No he podido empezar a transcribir.")
                 return
             }
+            guard !self.cancelled, !self.failed else { return }
             self.started = true
             let held = self.pending
             self.pending = []

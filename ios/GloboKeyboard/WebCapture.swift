@@ -73,12 +73,6 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
         webView.evaluateJavaScript("globoStop()")
     }
 
-    /// Tras morir el proceso de WebKit, se tira el web view y se carga otro.
-    func restart() {
-        tearDown()
-        load()
-    }
-
     func tearDown() {
         guard let webView else { return }
         capturing = false
@@ -109,8 +103,8 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
         type: WKMediaCaptureType,
         decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void
     ) {
-        // Solo el micrófono; ni cámara ni pantalla.
-        decisionHandler(type == .microphone ? .grant : .deny)
+        // Solo el micrófono y nuestro origen local; ni cámara, ni pantalla, ni otros orígenes.
+        decisionHandler(type == .microphone && origin.host == "globo.local" ? .grant : .deny)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

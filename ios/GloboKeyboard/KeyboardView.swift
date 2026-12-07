@@ -23,7 +23,7 @@ final class KeyboardView: UIView {
 
     /// El globo se ve siempre: es la salida incluso cuando el dictado falla.
     var showsGlobe = false {
-        didSet { buildKeyRow() }
+        didSet { if showsGlobe != oldValue { buildKeyRow() } }
     }
 
     private let wordsLabel = UILabel()
@@ -142,6 +142,9 @@ final class KeyboardView: UIView {
         }
         let finishing = lastState == .finishing
         deleteButton.isEnabled = !finishing
+        if finishing {
+            stopDeleteRepeat()
+        }
         returnButton.isEnabled = !finishing
     }
 
@@ -329,11 +332,15 @@ final class KeyboardView: UIView {
         }
     }
 
-    @objc private func deleteTouchedUp() {
+    func stopDeleteRepeat() {
         deleteDelay?.invalidate()
         deleteDelay = nil
         deleteRepeat?.invalidate()
         deleteRepeat = nil
+    }
+
+    @objc private func deleteTouchedUp() {
+        stopDeleteRepeat()
     }
 
     private func schedule(_ interval: TimeInterval, repeats: Bool, _ block: @escaping () -> Void) -> Timer {

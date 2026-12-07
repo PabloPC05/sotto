@@ -73,8 +73,14 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        ui.stopDeleteRepeat()
         send(.disappear)
         stopDisplayLink()
+    }
+
+    override func textDidChange(_ textInput: (any UITextInput)?) {
+        super.textDidChange(textInput)
+        applyDocumentContext()
     }
 
     override func viewDidLayoutSubviews() {
@@ -120,13 +126,17 @@ final class KeyboardViewController: UIInputViewController {
         let state = self.state
         ui.apply(state: state, status: statusText(for: state), live: liveLine, language: preferences.pill)
         ui.showsGlobe = needsInputModeSwitchKey
+        applyDocumentContext()
+        if state != .recording {
+            stopDisplayLink()
+        }
+    }
+
+    private func applyDocumentContext() {
         ui.applyDocumentContext(
             appearance: textDocumentProxy.keyboardAppearance ?? .default,
             returnKey: textDocumentProxy.returnKeyType ?? .default
         )
-        if state != .recording {
-            stopDisplayLink()
-        }
     }
 
     private func statusText(for state: GloboState) -> String {
@@ -262,7 +272,17 @@ final class KeyboardViewController: UIInputViewController {
         guard count > 0 else { return }
         let verdict: UInt32 = data.withUnsafeBytes { raw in
             guard let base = raw.baseAddress else { return 0 }
-            return audio?.push(base.assumingMemoryBound(to: Int16.self), count: count) ?? 0
+            if Int(bitPattern: base).isMultiple(of: MemoryLayout<Int16>.alignment) {
+                return audio?.push(base.bindMemory(to: Int16.self, capacity: count), count: count) ?? 0
+            }
+            var samples = [Int16](repeating: 0, count: count)
+            samples.withUnsafeMutableBytes { dst in
+                dst.copyMemory(from: UnsafeRawBufferPointer(start: base, count: count * MemoryLayout<Int16>.size))
+            }
+            return samples.withUnsafeBufferPointer { ptr in
+                guard let samplesBase = ptr.baseAddress else { return 0 }
+                return audio?.push(samplesBase, count: count) ?? 0
+            }
         }
         transcriber?.append(data)
         if verdict != 0 {
@@ -312,9 +332,23 @@ final class KeyboardViewController: UIInputViewController {
     private func finished(_ outcome: Transcriber.Outcome) {
         liveLine = .empty
         switch outcome {
-        case .text(let text):
-            pendingTranscript = text
-            send(.transcriptReady)
+        case .text(let transcript):
+            let before = String((textDocumentProxy.documentContextBeforeInput ?? "").suffix(200))
+            let after = String((textDocumentProxy.documentContextAfterInput ?? "").prefix(200))
+            let text = GloboFormat.insertable(
+                transcript,
+                language: preferences.language,
+                before: before,
+                after: after,
+                spokenPunctuation: preferences.spokenPunctuation
+            )
+            if text.isEmpty {
+                message = "No te he oído"
+                send(.transcriptEmpty)
+            } else {
+                pendingTranscript = text
+                send(.transcriptReady)
+            }
         case .empty:
             message = "No te he oído"
             send(.transcriptEmpty)
@@ -335,17 +369,8 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func insertTranscript() {
-        guard let transcript = pendingTranscript else { return }
+        guard let text = pendingTranscript else { return }
         pendingTranscript = nil
-        let before = String((textDocumentProxy.documentContextBeforeInput ?? "").suffix(200))
-        let after = String((textDocumentProxy.documentContextAfterInput ?? "").prefix(200))
-        let text = GloboFormat.insertable(
-            transcript,
-            language: preferences.language,
-            before: before,
-            after: after,
-            spokenPunctuation: preferences.spokenPunctuation
-        )
         guard !text.isEmpty else { return }
         textDocumentProxy.insertText(text)
     }
@@ -363,10 +388,15 @@ final class KeyboardViewController: UIInputViewController {
         }
         // Reiniciar la captura con el idioma nuevo, sin salir del teclado. Se vuelve al ritmo
         // de partida: si el AudioContext da otro, `.started` lo dirá.
+        stopDisplayLink()
+        ui.setLevel(0)
+        ui.setTime(milliseconds: 0)
         captureStarted = false
         captureRate = defaultCaptureRate
         audio = makeAudio(rate: defaultCaptureRate)
         startTranscriber(rate: defaultCaptureRate)
+        guard state == .starting || state == .recording else { return }
+        refresh()
         capture?.stop()
         capture?.start()
     }
@@ -375,7 +405,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func startDisplayLink() {
         stopDisplayLink()
-        let link = CADisplayLink(target: self, selector: #selector(tick))
+        let link = CADisplayLink(target: DisplayLinkProxy(self), selector: #selector(DisplayLinkProxy.tick(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 30)
         link.add(to: .main, forMode: .common)
         displayLink = link
@@ -386,7 +416,7 @@ final class KeyboardViewController: UIInputViewController {
         displayLink = nil
     }
 
-    @objc private func tick() {
+    fileprivate func tick() {
         guard let audio else { return }
         ui.setLevel(audio.level)
         ui.setTime(milliseconds: audio.elapsedMs)
@@ -396,5 +426,23 @@ final class KeyboardViewController: UIInputViewController {
         let generator = UIImpactFeedbackGenerator(style: .light)
         generator.prepare()
         generator.impactOccurred()
+    }
+}
+
+/// `CADisplayLink` retiene fuerte a su target; este proxy evita que retenga el controlador.
+@MainActor
+private final class DisplayLinkProxy: NSObject {
+    weak var target: KeyboardViewController?
+
+    init(_ target: KeyboardViewController) {
+        self.target = target
+    }
+
+    @objc func tick(_ link: CADisplayLink) {
+        guard let target else {
+            link.invalidate()
+            return
+        }
+        target.tick()
     }
 }

@@ -79,7 +79,7 @@ pub unsafe extern "C" fn globo_audio_push(
     let Some(audio) = (unsafe { audio.as_mut() }) else {
         return audio::CONTINUE;
     };
-    let samples = if samples.is_null() {
+    let samples = if samples.is_null() || count == 0 {
         &[][..]
     } else {
         unsafe { std::slice::from_raw_parts(samples, count) }

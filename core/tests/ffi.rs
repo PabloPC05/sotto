@@ -112,9 +112,13 @@ fn audio_tolerates_null() {
     assert!(!unsafe { globo_audio_heard_speech(ptr::null()) });
     assert_eq!(unsafe { globo_audio_elapsed_ms(ptr::null()) }, 0);
 
-    // Objeto válido con el puntero de muestras nulo: no pasa nada.
+    // Objeto válido con el puntero de muestras nulo o count == 0: no pasa nada.
     let audio = globo_audio_new(audio_config(0));
     assert_eq!(unsafe { globo_audio_push(audio, ptr::null(), 10) }, 0);
+    assert_eq!(
+        unsafe { globo_audio_push(audio, ptr::NonNull::<i16>::dangling().as_ptr(), 0) },
+        0
+    );
     assert_eq!(unsafe { globo_audio_elapsed_ms(audio) }, 0);
     assert_eq!(unsafe { globo_audio_level(audio) }, 0.0);
     assert!(!unsafe { globo_audio_heard_speech(audio) });
