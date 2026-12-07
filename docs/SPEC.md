@@ -25,6 +25,10 @@ que abrió otro teclado), además de esperar 0,8 s. Ver `ios/docs/keyboard.md`, 
 5. ✕ en cualquier momento tira lo grabado y también vuelve al teclado anterior.
 6. Si sales de Globo mientras graba (pulsando 🌐 otra vez o cerrando el teclado), se
    descarta todo; no se puede insertar texto en un teclado que ya no está.
+7. Si el dictado no puede funcionar (sin Acceso completo, sin permiso de micrófono, sin el
+   modelo del idioma o con cualquier fallo), el teclado lo dice en una línea, el ✓ pasa a
+   «Dictar» para reintentar y ✕ y 🌐 siguen funcionando: nunca se queda en un callejón sin
+   salida. Globo no escribe letras; no hay teclado QWERTY a propósito.
 
 Como vuelve solo al teclado anterior, Globo casi nunca se queda como teclado actual, y
 «empezar al aparecer» equivale a «empezar al cambiar a él». Si un campo se abre con
@@ -140,19 +144,35 @@ extensión: memoria). Límite de memoria de un teclado: unos 60-90 MB; mantenerl
 
 ### Interfaz
 
-Alto fijo de unos 200 pt, colores del sistema (claro y oscuro), textos en español.
+Alto fijo de 127 pt, colores del sistema (claro y oscuro), textos en español. Una sola vista:
+la barra de dictado de hex. Globo no escribe letras; el botón 🌐 es el de «dicta y pega».
 
-- Arriba: una línea con lo que va entendiendo (texto provisional en gris, se corta por
-  la izquierda si no cabe) o el mensaje de estado («Abriendo micro…», «Escuchando»,
-  «Transcribiendo…», «No te he oído», el error).
-- Centro: medidor de nivel (unas barras o un círculo que late con `globo_audio_level`,
-  a 30 fps como mucho con `CADisplayLink`) y el tiempo `0:07`.
-- Abajo: ✕ (cancelar), ✓ grande (terminar e insertar), ⌫ (borrar, se repite si se
-  mantiene) y ↵ (salto de línea / `returnKeyType`). En reposo o error, el ✓ se convierte
-  en «Dictar». Una pastilla `ES`/`EN` cambia el idioma (se guarda en los ajustes; si
-  cambia mientras graba, se reinicia la captura).
-- Si `needsInputModeSwitchKey` es true (iPhone con botón de inicio), un botón 🌐 con
-  `handleInputModeList(from:with:)`.
+- Arriba, en 16 pt: una línea con lo que va entendiendo (los tramos finales en un gris y el
+  provisional más claro, se corta por la izquierda si no cabe) o el mensaje de estado
+  («Abriendo micro…», «Escuchando», «Transcribiendo…», «No te he oído», el error). A la
+  derecha, el tiempo `0:07` en gris y cifras de ancho fijo.
+- En medio, 44 pt: ✕ redondo (cancelar), un pozo redondeado con las bolitas que siguen la voz
+  (`DotScopeView`, a 30 fps como mucho con `CADisplayLink`) y ✓ redondo y azul (terminar e
+  insertar). En reposo o tras un fallo, el ✓ se convierte en una pastilla azul «Dictar».
+- Abajo, 42 pt: `ES`/`EN`, ⌫ (se repite si se mantiene), espacio, ↵ (con el nombre de
+  `textDocumentProxy.returnKeyType`: «Buscar», «Listo», «Ir») y 🌐, que abre la lista de
+  teclados con `handleInputModeList(from:with:)`. El globo sale cuando
+  `needsInputModeSwitchKey` (iPhone con botón de inicio); en los demás lo pone iOS debajo del
+  teclado, y ✕ también vuelve al teclado anterior.
+
+Look: los keycaps son los del teclado de Apple (42 pt de alto, 6 de hueco, 11 entre filas,
+6,5 a los lados, esquinas de 8,5 y sombra de 1 pt de día). La barra y los botones redondos
+siguen la barra de dictado de hex. El fondo no se pinta: es el `UIInputView` de estilo
+teclado del sistema, y las teclas llevan encima su cristal.
+
+HIG: el clic de las teclas lo pone `GloboKeyButton` (`UIDevice.playInputClick()`); para que
+suene, la vista de entrada —`GloboInputView`, cambiada en `loadView()`— es la que adopta
+`UIInputViewAudioFeedback`, como en hex. Todas las teclas llevan `accessibilityLabel`
+(✕, ✓, ⌫, ↵, ES/EN, 🌐, espacio) y `accessibilityTraits` con `.keyboardKey`; ✕, ✓ y los
+botones de 44 pt de lado cumplen el mínimo de toque, y la barra mide 44 pt de alto. El
+aspecto claro u oscuro sale de `textDocumentProxy.keyboardAppearance` sobre
+`overrideUserInterfaceStyle` (con `.default`, del sistema), y el cambio de rasgos repinta la
+paleta.
 
 ### Captura de audio
 
@@ -216,8 +236,13 @@ SwiftUI, una sola pantalla con lista:
   1. Permitir el micrófono (`AVAudioApplication.requestRecordPermission`).
   2. Descargar el idioma (`AssetInventory.assetInstallationRequest(supporting:)` →
      `downloadAndInstall()`, con progreso), para el idioma elegido.
-  3. Añadir el teclado: Ajustes › General › Teclado › Teclados › Añadir › Globo, y
-     activar «Permitir acceso completo». Botón que abre `UIApplication.openSettingsURLString`.
+  3. Añadir el teclado: Ajustes › General › Teclado › Teclados › Añadir › Globo. Botón que
+     abre `UIApplication.openSettingsURLString`.
+  4. Permitir acceso completo, en el mismo sitio: se dice que es lo que necesita el teclado
+     para llegar al micrófono, y que sin él no puede dictar.
+- **Privacidad**: tres líneas fijas (`SetupView.privacyNotes`) que dicen que la voz se
+  transcribe en el propio iPhone, que no se guarda ni se envía, que no hay red, publicidad
+  ni seguimiento, y que el teclado no se usa en campos de contraseña ni de teléfono.
 - **Ajustes** (en el App Group, ver abajo): idioma, volver al teclado anterior, cortar
   solo tras un silencio (No / 1,5 s / 2,5 s), puntuación hablada, empezar a grabar al
   aparecer.
@@ -288,11 +313,41 @@ subida falla (`continue-on-error`), exporta el `.ipa` y lo sube con `xcrun altoo
 App Store Connect tiene que existir de antes (la crea la primera subida desde Xcode, o se
 crea a mano en la web: la API de Apple no puede crear apps).
 
+## Cumplimiento con la App Store
+
+Lo que pide la guía de revisión (la del 16 de octubre de 2026) y dónde se cumple:
+
+| Punto | Dónde |
+| --- | --- |
+| 4.4.1 · escribir letras | **Riesgo aceptado por Pablo**: Globo no escribe letras. El teclado es solo dictado, y el resto de la guía se cumple para no dar motivos de rechazo. |
+| 4.4.1 · pasar al teclado siguiente | 🌐 con `handleInputModeList(from:with:)` cuando `needsInputModeSwitchKey`; en los demás iPhones lo pone iOS debajo del teclado, y ✕ también vuelve al anterior. |
+| 4.4.1 · funcionar sin Acceso completo ni red | Sin permiso, el dictado falla con un motivo corto, ✓ pasa a «Dictar» para reintentar y ✕ y 🌐 siguen ahí. Cero peticiones de red en el proyecto: lo único que carga el `WKWebView` es su propia página `https://globo.local/`. |
+| 4.4.1 · actividad solo para el teclado | No se recoge nada: ni analítica, ni registro de lo escrito. |
+| 4.4.1 · nada de publicidad en la extensión | La extensión no tiene anuncios ni enlaces de marketing. |
+| 4.4.1 · no abrir otras apps | La extensión no abre nada; solo la app abre Ajustes (`openSettingsURLString`). |
+| 4.4.1 · no reutilizar teclas | ✕ cancela, ✓ inserta, ⌫ borra, ↵ salta de línea, ES/EN cambia de idioma y 🌐 pasa al teclado siguiente (`advanceToNextInputMode` no cuelga de una tecla que haga otra cosa). |
+| 2.5.14 · aviso al grabar | «Escuchando», medidor de nivel y el punto naranja del sistema mientras hay micrófono. |
+| 5.1.1 · permisos con motivo claro | `NSMicrophoneUsageDescription` y `NSSpeechRecognitionUsageDescription` en los dos Info.plist, en español y concretos. |
+| 5.1.1 · política de privacidad | Falta: la URL en App Store Connect y un enlace dentro de la app. Es lo único del punto 5.1.1 que no se puede cerrar desde el código. |
+| 5.1.2 · datos | La voz se procesa con `SpeechAnalyzer` en el dispositivo y no se guarda ni se envía. La app lo dice en «Privacidad». |
+| Manifiesto de privacidad | `PrivacyInfo.xcprivacy` en los dos targets: `NSPrivacyTracking` false, sin dominios de seguimiento, sin datos declarados y `UserDefaults` con los motivos `CA92.1` (ajustes propios) y `1C8F.1` (App Group). Va como recurso del bundle desde `ios/project.yml`. |
+| 2.3 · metadatos | La ficha de App Store Connect (texto, capturas, palabras clave) tiene que decir que es un teclado que dicta con el micrófono del propio iPhone. No se puede hacer desde el repo. |
+| 4.2 · funcionalidad de la app | La app no es un lanzador: puesta en marcha con permisos y descargas, ajustes y campo de prueba. |
+| Cifrado de exportación | `ITSAppUsesNonExemptEncryption` = false en el Info.plist de la app. |
+
+Pendiente en App Store Connect (lo tiene que hacer Pablo): URL de la política de
+privacidad, ficha de la app y capturas. Un texto que sirve: «Globo dicta con el micrófono
+del propio iPhone: cambias a su teclado y habla. La voz se transcribe en el dispositivo y no
+se guarda ni se envía. Sin permiso de micrófono o sin Acceso completo no puede dictar, y lo
+dice». Y en las notas para la revisión conviene contar que Globo no escribe letras a
+propósito: es un teclado de dictado, no un sustituto del de Apple.
+
 ## Fuera de alcance (para que siga siendo ligero)
 
-Teclado QWERTY, autocorrección, estilos de texto, traducción, modelos propios
-(Parakeet, Whisper), sesión caliente en la app, Live Activity, widgets, Atajos,
-analítica, red. Nada de dependencias de Swift Package Manager.
+Teclado QWERTY o cualquier tecla que escriba letras: Globo solo dicta (decisión de Pablo,
+ver «Cumplimiento con la App Store»). Tampoco hay autocorrección, estilos de texto,
+traducción, modelos propios (Parakeet, Whisper), sesión caliente en la app, Live Activity,
+widgets, Atajos, analítica ni red. Nada de dependencias de Swift Package Manager.
 
 ## Lo que solo se prueba en un iPhone
 

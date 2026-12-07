@@ -27,7 +27,11 @@ targets:
         excludes:
           - Info.plist
           - Globo.entitlements
+          - PrivacyInfo.xcprivacy
       - path: Shared
+      # El manifiesto de privacidad va como recurso del bundle, no como fuente.
+      - path: Globo/PrivacyInfo.xcprivacy
+        buildPhase: resources
     dependencies:
       - target: GloboKeyboard
         embed: true
@@ -52,7 +56,10 @@ targets:
         excludes:
           - Info.plist
           - GloboKeyboard.entitlements
+          - PrivacyInfo.xcprivacy
       - path: Shared
+      - path: GloboKeyboard/PrivacyInfo.xcprivacy
+        buildPhase: resources
     dependencies:
       # Biblioteca estática: se enlaza, no se incrusta.
       - framework: Frameworks/GloboCore.xcframework

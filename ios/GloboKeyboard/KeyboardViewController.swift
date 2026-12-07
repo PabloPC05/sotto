@@ -28,6 +28,25 @@ final class KeyboardViewController: UIInputViewController {
 
     // MARK: - Ciclo de vida
 
+    /// La vista de entrada del sistema (`UIInputView` de estilo teclado) en vez de una `UIView`
+    /// pelada: así el fondo es el del teclado de Apple y el clic de las teclas se oye.
+    /// Adaptado de hex (MIT): ios/HEXKeyboard/KeyboardViewController.swift (`loadView`).
+    override func loadView() {
+        super.loadView()
+        let system = inputView
+        let input = GloboInputView(
+            frame: system?.frame ?? .zero,
+            inputViewStyle: system?.inputViewStyle ?? .keyboard
+        )
+        input.allowsSelfSizing = system?.allowsSelfSizing ?? false
+        input.autoresizingMask = system?.autoresizingMask ?? []
+        input.translatesAutoresizingMaskIntoConstraints = system?.translatesAutoresizingMaskIntoConstraints ?? true
+        inputView = input
+        if viewIfLoaded !== input {
+            view = input
+        }
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         addKeyboardView()
@@ -94,12 +113,17 @@ final class KeyboardViewController: UIInputViewController {
         ui.onDelete = { [weak self] in self?.textDocumentProxy.deleteBackward() }
         ui.onReturn = { [weak self] in self?.textDocumentProxy.insertText("\n") }
         ui.onLanguage = { [weak self] in self?.toggleLanguage() }
+        ui.onType = { [weak self] text in self?.textDocumentProxy.insertText(text) }
     }
 
     private func refresh() {
         let state = self.state
         ui.apply(state: state, status: statusText(for: state), live: liveLine, language: preferences.pill)
         ui.showsGlobe = needsInputModeSwitchKey
+        ui.applyDocumentContext(
+            appearance: textDocumentProxy.keyboardAppearance ?? .default,
+            returnKey: textDocumentProxy.returnKeyType ?? .default
+        )
         if state != .recording {
             stopDisplayLink()
         }
@@ -157,15 +181,15 @@ final class KeyboardViewController: UIInputViewController {
         audio = nil
 
         guard hasFullAccess else {
-            failed("Activa «Permitir acceso completo» en Ajustes › General › Teclado › Teclados para dictar con Globo.")
+            failed("Sin Acceso completo. Actívalo en la app Globo.")
             return
         }
         guard microphoneAllowed else {
-            failed("Abre Globo y permite el micrófono para dictar.")
+            failed("Abre Globo y permite el micrófono.")
             return
         }
         guard let audio = makeAudio(rate: defaultCaptureRate) else {
-            failed("No he podido preparar el audio.")
+            failed("No he podido abrir el micro.")
             return
         }
         self.audio = audio
@@ -201,7 +225,7 @@ final class KeyboardViewController: UIInputViewController {
             // El AudioContext no ha dado los 16 kHz: el medidor y el reconocedor van con el
             // ritmo real, aunque se pierda lo poco que ya se hubiera transcrito.
             guard let audio = makeAudio(rate: rate) else {
-                failed("No he podido preparar el audio.")
+                failed("No he podido abrir el micro.")
                 return
             }
             captureRate = rate
@@ -213,10 +237,10 @@ final class KeyboardViewController: UIInputViewController {
             break
         case .failed(let reason):
             // WebKit dice NotAllowedError cuando la app no tiene el micrófono.
-            failed(reason.contains("NotAllowedError") ? "Abre Globo y permite el micrófono para dictar." : reason)
+            failed(reason.contains("NotAllowedError") ? "Abre Globo y permite el micrófono." : reason)
         case .processTerminated:
             if state == .starting || state == .recording {
-                failed("El audio se ha cortado. Prueba otra vez.")
+                failed("El audio se ha cortado.")
             }
         }
     }
@@ -266,7 +290,7 @@ final class KeyboardViewController: UIInputViewController {
         transcriber?.cancel()
         transcriber = nil
         guard let transcriber = Transcriber(locale: preferences.locale, sampleRate: rate) else {
-            failed("No he podido preparar el reconocedor.")
+            failed("El reconocedor no arranca.")
             return
         }
         transcriber.onLive = { [weak self, weak transcriber] line in

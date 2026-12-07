@@ -13,6 +13,10 @@ necesario para dictar rápido:
   dar permisos y elegir ajustes.
 - La voz se transcribe en el iPhone con el reconocedor de Apple (`SpeechAnalyzer`, iOS 26).
   El audio no sale del teléfono ni se guarda.
+- El teclado es solo dictado, con el look del teclado de Apple (keycaps y colores de iOS) y
+  la barra de hex: lo que se va entendiendo, las bolitas del nivel, ✕ y ✓.
+- Sin permiso de micrófono o sin Acceso completo no hay dictado, y lo dice en una línea: el ✓
+  pasa a «Dictar» para reintentar y ✕ y 🌐 siguen ahí, así que nunca te quedas atascado.
 
 Requisitos: iPhone con iOS 26 o posterior.
 
@@ -31,8 +35,8 @@ echo 'DEVELOPMENT_TEAM = TU_EQUIPO' > ios/Local.xcconfig
 cd ios && xcodegen generate && open Globo.xcodeproj
 ```
 
-Después, en el iPhone: abre Globo y sigue los pasos (micrófono, idioma, añadir el teclado
-y permitir el acceso completo).
+Después, en el iPhone: abre Globo y sigue los pasos (micrófono, idioma, añadir el teclado y
+permitir el acceso completo, que es lo que deja al teclado llegar al micrófono).
 
 No hay que compilar a mano para saber si compila: la CI (`.github/workflows/ci.yml`) hace
 `cargo fmt`, `clippy`, `cargo test` y la compilación para iPhone del núcleo, y en macOS

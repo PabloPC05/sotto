@@ -8,6 +8,13 @@ struct SetupView: View {
     @State private var testText = ""
     @Environment(\.openURL) private var openURL
 
+    /// Lo que la guía 5.1.1 pide decir claro: qué se recoge (nada) y qué se hace con la voz.
+    private static let privacyNotes = [
+        "Todo pasa en el iPhone: tu voz se transcribe con el reconocimiento de Apple en el propio teléfono y el audio se tira al terminar.",
+        "Globo no usa la red, no guarda audio, no recoge lo que escribes y no tiene publicidad ni seguimiento.",
+        "El teclado no se usa en los campos de contraseña ni de teléfono: de eso se encarga iOS."
+    ]
+
     var body: some View {
         NavigationStack {
             List {
@@ -16,8 +23,8 @@ struct SetupView: View {
                         done: setup.microphone,
                         title: "Micrófono",
                         detail: setup.microphone
-                            ? "Concedido."
-                            : "Globo necesita el micrófono para dictar. Nada de lo que digas sale del iPhone.",
+                            ? "Concedido. La voz se transcribe en el propio iPhone."
+                            : "Hace falta para dictar. Nada de lo que digas sale del iPhone.",
                         actionTitle: setup.microphone ? nil : "Permitir"
                     ) {
                         setup.requestMicrophone()
@@ -36,12 +43,29 @@ struct SetupView: View {
 
                     StepRow(
                         done: false,
-                        title: "Teclado y Acceso completo",
-                        detail: "Ajustes › General › Teclado › Teclados › Añadir teclado › Globo, y activa «Permitir acceso completo».",
+                        title: "Añadir el teclado",
+                        detail: "Ajustes › General › Teclado › Teclados › Añadir teclado › Globo. Al cambiar con 🌐 empieza a dictar; ✓ escribe lo dicho y vuelve solo.",
                         actionTitle: "Abrir Ajustes"
                     ) {
                         openSettings()
                     }
+
+                    StepRow(
+                        done: false,
+                        title: "Permitir acceso completo",
+                        detail: "Es lo que deja al teclado llegar al micrófono. Sin él no puede dictar; lo dice en una línea y la 🌐 sigue ahí para volver a tu teclado.",
+                        actionTitle: "Abrir Ajustes"
+                    ) {
+                        openSettings()
+                    }
+                }
+
+                Section {
+                    ForEach(Self.privacyNotes, id: \.self) { note in
+                        Text(note).font(.footnote).foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Privacidad")
                 }
 
                 Section("Ajustes") {
