@@ -707,13 +707,19 @@ fn without_extra_spaces(text: &str) -> String {
         let previous = out.chars().next_back();
         let drop = match next {
             None => true,
-            Some(next) => is_closing(next) || next == '\n',
-        } || previous.is_some_and(|p| p == ' ' || is_opening(p) || p == '\n');
+            Some(next) => is_closing(next) || is_joiner(next) || next == '\n',
+        } || previous
+            .is_some_and(|p| p == ' ' || is_opening(p) || is_joiner(p) || p == '\n');
         if !drop {
             out.push(' ');
         }
     }
     out
+}
+
+/// El `_` de «guion bajo» pega las palabras de los dos lados: «pablo_pc», sin espacios.
+fn is_joiner(character: char) -> bool {
+    character == '_'
 }
 
 fn is_opening(character: char) -> bool {
@@ -836,8 +842,8 @@ mod tests {
             ("abrir paréntesis hola cerrar paréntesis", "(hola)"),
             ("hola guion adiós", "hola - adiós"),
             ("hola guión adiós", "hola - adiós"),
-            ("hola guion bajo adiós", "hola _ adiós"),
-            ("hola guión bajo adiós", "hola _ adiós"),
+            ("hola guion bajo adiós", "hola_adiós"),
+            ("hola guión bajo adiós", "hola_adiós"),
         ];
         for (input, expected) in cases {
             assert_eq!(es(input), expected, "entrada {input:?}");
@@ -862,12 +868,40 @@ mod tests {
             ("hello open paren world close paren", "hello (world)"),
             ("hello dash world", "hello — world"),
             ("hello hyphen world", "hello - world"),
-            ("hello underscore world", "hello _ world"),
+            ("hello underscore world", "hello_world"),
             ("hello new line world", "hello\nWorld"),
             ("hello new paragraph world", "hello\n\nWorld"),
         ];
         for (input, expected) in cases {
             assert_eq!(en(input), expected, "entrada {input:?}");
+        }
+    }
+
+    #[test]
+    fn spoken_underscore_joins_the_words_around_it() {
+        let spanish = [
+            ("Mi correo es pablo guion bajo pc", "Mi correo es pablo_pc"),
+            ("Mi correo es pablo guión bajo pc", "Mi correo es pablo_pc"),
+            (
+                "el usuario guion bajo name está libre",
+                "el usuario_name está libre",
+            ),
+            ("pablo guion bajo pc guion bajo com", "pablo_pc_com"),
+            ("hola guion bajo", "hola_"),
+            ("guion bajo hola", "_hola"),
+            ("pablo guion bajo pc y guion bajo com", "pablo_pc y_com"),
+        ];
+        for (input, expected) in spanish {
+            assert_eq!(es(input), expected, "español, entrada {input:?}");
+        }
+        let english = [
+            ("My email is pablo underscore pc", "My email is pablo_pc"),
+            ("pablo underscore pc underscore com", "pablo_pc_com"),
+            ("hello underscore", "hello_"),
+            ("underscore hello", "_hello"),
+        ];
+        for (input, expected) in english {
+            assert_eq!(en(input), expected, "inglés, entrada {input:?}");
         }
     }
 
