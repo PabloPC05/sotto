@@ -671,7 +671,12 @@ fn tidy(text: &str) -> String {
             capital = false;
             continue;
         }
-        if capital && !character.is_whitespace() && !is_closing(character) && !is_quote(character) {
+        if capital
+            && !character.is_whitespace()
+            && !is_closing(character)
+            && !is_quote(character)
+            && !is_opening(character)
+        {
             capital = false;
         }
         out.push(character);
@@ -785,7 +790,10 @@ fn needs_leading_space(context_before: &str, text: &str) -> bool {
         return false;
     };
     let glued = previous.is_whitespace()
-        || matches!(previous, '(' | '¿' | '¡' | '«' | '[' | '"' | '\'' | '/');
+        || matches!(
+            previous,
+            '(' | '¿' | '¡' | '«' | '[' | '"' | '\'' | '“' | '‘' | '/'
+        );
     if glued {
         return false;
     }
@@ -1116,9 +1124,41 @@ mod tests {
         assert_eq!(es("hola. adiós"), "hola. Adiós");
         assert_eq!(es("hola\nadiós"), "hola\nAdiós");
         assert_eq!(es("hola\n\nadiós"), "hola\n\nAdiós");
-        assert_eq!(es("hola. (adiós)"), "hola. (adiós)");
+        assert_eq!(es("hola. (adiós)"), "hola. (Adiós)");
         assert_eq!(es("hola.» adiós"), "hola.» Adiós");
         assert_eq!(es("hola iPhone"), "hola iPhone");
+    }
+
+    #[test]
+    fn capitals_after_sentence_breaks_keep_through_openings() {
+        assert_eq!(
+            format(
+                "hola punto y seguido abrir interrogación qué tal",
+                "es-ES",
+                "",
+                "",
+                true
+            ),
+            "Hola. ¿Qué tal"
+        );
+        assert_eq!(es("hola. ¿qué tal?"), "hola. ¿Qué tal?");
+        assert_eq!(es("hola? ¡qué bien!"), "hola? ¡Qué bien!");
+        assert_eq!(es("hola! (adiós)"), "hola! (Adiós)");
+        assert_eq!(es("hola\n«adiós»"), "hola\n«Adiós»");
+        assert_eq!(es("hola. “adiós”"), "hola. “Adiós”");
+
+        assert_eq!(en("hello. (world)"), "hello. (World)");
+        assert_eq!(en("hello? “world”"), "hello? “World”");
+        assert_eq!(en("hello! «world»"), "hello! «World»");
+        assert_eq!(en("hello\n“world”"), "hello\n“World”");
+        assert_eq!(
+            en("hello full stop open quote world close quote"),
+            "hello. “World”"
+        );
+        assert_eq!(
+            en("hello exclamation mark open paren world close paren"),
+            "hello! (World)"
+        );
     }
 
     #[test]
@@ -1165,6 +1205,10 @@ mod tests {
         assert_eq!(with_context("hola", "Ya está «", ""), "hola");
         assert_eq!(with_context("hola", "Ya está \"", ""), "hola");
         assert_eq!(with_context("hola", "Ya está '", ""), "hola");
+        assert_eq!(with_context("hola", "Ya está “", ""), "hola");
+        assert_eq!(with_context("hola", "Ya está ‘", ""), "hola");
+        assert!(!needs_leading_space("Dijo “", "hola"));
+        assert!(!needs_leading_space("Dijo ‘", "hola"));
         assert_eq!(with_context("hola", "a/", ""), "hola");
         // Si lo que se inserta empieza por signo, no se separa. Sin repaso de
         // puntuación, para mirar solo el espacio.

@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>es</string>
 	<key>CFBundleDisplayName</key>
-	<string>Globo</string>
+	<string>Sotto</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -23,9 +23,9 @@
 	<key>GloboAppGroup</key>
 	<string>$(GLOBO_APP_GROUP)</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Globo usa el micrófono para dictar. La voz se transcribe en el iPhone y no se envía ni se guarda.</string>
+	<string>Sotto graba tu voz solo mientras dictas con su teclado, para pasarla a texto en el propio iPhone. El audio no se guarda ni se envía a ningún sitio.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Globo usa el reconocimiento de voz de Apple, en el propio iPhone, para pasar tu voz a texto.</string>
+	<string>Sotto pasa a texto lo que dictas con el reconocimiento de voz de Apple, que funciona en el propio iPhone. Nada de lo que digas sale del dispositivo.</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionAttributes</key>

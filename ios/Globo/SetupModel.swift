@@ -52,7 +52,18 @@ final class SetupModel: ObservableObject {
     }
 
     func canDownload(_ language: String) -> Bool {
-        state(of: language) == .downloadable
+        actionTitle(for: language) != nil
+    }
+
+    func actionTitle(for language: String) -> String? {
+        switch state(of: language) {
+        case .downloadable:
+            return "Descargar"
+        case .failed:
+            return "Reintentar"
+        case .unknown, .installed, .downloading, .unsupported:
+            return nil
+        }
     }
 
     func refresh() async {
@@ -98,7 +109,6 @@ final class SetupModel: ObservableObject {
         defer { installing = nil }
         models[language] = .downloading(0)
         do {
-            _ = try? await AssetInventory.reserve(locale: Locale(identifier: language))
             guard let request = try await AssetInventory.assetInstallationRequest(supporting: [module.raw]) else {
                 models[language] = .installed
                 return

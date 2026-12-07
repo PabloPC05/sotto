@@ -1,38 +1,68 @@
 import UIKit
 
-/// La interfaz del teclado: línea de estado, medidor, tiempo y teclas. Solo UIKit.
+/// La interfaz del teclado: la barra de dictado de hex —lo que se va entendiendo, las bolitas y
+/// el botón de pausar o de seguir dictando— sobre una fila de teclas del sistema. Globo no
+/// escribe letras: la 🌐 es el botón de «dicta y pega».
+///
+/// La barra y los keycaps siguen hex (MIT): ios/HEXShared/FullKeyboard/HexKeyViews.swift
+/// (`HexKeyRecordingPanel` y `PanelKeyButton`).
 final class KeyboardView: UIView {
-    static let height: CGFloat = 200
+    /// Alto de la barra: lo que ocupa una barra de dictado, sin teclas de letras.
+    static let height: CGFloat = 127
 
-    var onCancel: (() -> Void)?
-    var onDone: (() -> Void)?
+    /// El botón principal: ⏸ mientras graba y el micro cuando toca seguir dictando.
+    var onPause: (() -> Void)?
+    var onResume: (() -> Void)?
     var onDelete: (() -> Void)?
     var onReturn: (() -> Void)?
     var onLanguage: (() -> Void)?
+    /// Escribir un espacio o lo que diga la tecla de retorno.
+    var onType: ((String) -> Void)?
+    /// Mover el cursor al mantener pulsada la barra espaciadora y arrastrar.
+    var onMoveCursor: ((Int) -> Void)?
 
-    /// El botón del globo lo engancha el controlador a `handleInputModeList`.
-    let globeButton = UIButton(type: .system)
+    /// Lo engancha el controlador a `handleInputModeList`: nunca se queda sin salida.
+    let globeButton = GloboKeyButton(frame: .zero)
 
+    /// El globo se ve siempre: es la salida incluso cuando el dictado falla.
     var showsGlobe = false {
-        didSet { globeButton.isHidden = !showsGlobe }
+        didSet { if showsGlobe != oldValue { buildKeyRow() } }
     }
 
-    private let statusLabel = UILabel()
+    private let wordsLabel = UILabel()
     private let timeLabel = UILabel()
-    private let meter = LevelMeterView(frame: .zero)
-    private let cancelButton = UIButton(type: .system)
-    private let doneButton = UIButton(type: .system)
-    private let deleteButton = UIButton(type: .system)
-    private let returnButton = UIButton(type: .system)
-    private let languageButton = UIButton(type: .system)
+    private let well = UIView()
+    private let scope = DotScopeView(frame: .zero)
+    private let topRow = UIStackView()
+    private let bar = UIStackView()
+    private let mainButton = GloboKeyButton(frame: .zero)
+    private let languageButton = GloboKeyButton(frame: .zero)
+    private let deleteButton = GloboKeyButton(frame: .zero)
+    private let spaceButton = GloboKeyButton(frame: .zero)
+    private let returnButton = GloboKeyButton(frame: .zero)
+    private let keyRow = KeysRowView(frame: .zero)
+    private var mainWidth: NSLayoutConstraint!
     private var deleteDelay: Timer?
     private var deleteRepeat: Timer?
+    private var trackpadActive = false
+    private var trackpadLastX: CGFloat = 0
+    private var trackpadResidual: CGFloat = 0
+    private let trackpadFeedback = UIImpactFeedbackGenerator(style: .light)
+    private let trackpadStepFeedback = UISelectionFeedbackGenerator()
+    /// Puntos de arrastre horizontal necesarios para mover el cursor un carácter.
+    private let trackpadStep: CGFloat = 10
+    private var palette = GloboPalette(isDark: false)
+    private var lastState: GloboState = .idle
+    private var lastStatus = ""
+    private var lastLive = ""
+    private var lastLanguage = ""
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         build()
     }
 
+    @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) no se usa")
     }
@@ -44,32 +74,16 @@ final class KeyboardView: UIView {
 
     // MARK: - Estado
 
-    func apply(state: GloboState, status: String, live: LiveLine, language: String) {
-        if live.isEmpty {
-            statusLabel.attributedText = nil
-            statusLabel.text = status
-            statusLabel.textColor = .secondaryLabel
-        } else {
-            statusLabel.text = nil
-            statusLabel.attributedText = Self.attributed(live)
-        }
-        languageButton.setTitle(language, for: .normal)
-
-        let resting = state == .idle || state == .error
-        if resting {
-            doneButton.setImage(nil, for: .normal)
-            doneButton.setTitle("Dictar", for: .normal)
-        } else {
-            doneButton.setTitle(nil, for: .normal)
-            doneButton.setImage(UIImage(systemName: "checkmark"), for: .normal)
-        }
-        let finishing = state == .finishing
-        deleteButton.isEnabled = !finishing
-        returnButton.isEnabled = !finishing
+    func apply(state: GloboState, status: String, live: String, language: String) {
+        lastState = state
+        lastStatus = status
+        lastLive = live
+        lastLanguage = language
+        refresh()
     }
 
     func setLevel(_ level: Float) {
-        meter.level = level
+        scope.level = level
     }
 
     func setTime(milliseconds: UInt64) {
@@ -77,145 +91,283 @@ final class KeyboardView: UIView {
         timeLabel.text = String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 
-    /// Lo ya entendido en gris y el tramo provisional más claro, en la misma etiqueta.
-    private static func attributed(_ live: LiveLine) -> NSAttributedString {
-        let font = UIFont.preferredFont(forTextStyle: .subheadline)
-        let parts = [(live.finals, UIColor.secondaryLabel), (live.volatile, UIColor.tertiaryLabel)]
-        let line = NSMutableAttributedString()
-        for (text, color) in parts where !text.isEmpty {
-            line.append(NSAttributedString(
-                string: text,
-                attributes: [.font: font, .foregroundColor: color]
-            ))
+    /// El campo manda en el aspecto (claro u oscuro) y en el nombre de la tecla de retorno.
+    func applyDocumentContext(appearance: UIKeyboardAppearance, returnKey: UIReturnKeyType) {
+        switch appearance {
+        case .dark: overrideUserInterfaceStyle = .dark
+        case .light: overrideUserInterfaceStyle = .light
+        default: overrideUserInterfaceStyle = .unspecified
         }
-        return line
+        let title = Self.returnTitle(for: returnKey)
+        returnButton.title = title
+        returnButton.symbol = title == nil ? "return" : nil
+        returnButton.titleFont = .systemFont(ofSize: 15, weight: .semibold)
+        returnButton.accessibilityLabel = title ?? "Salto de línea"
+    }
+
+    /// El nombre de la tecla de retorno según el campo, o nil si va el símbolo ↵.
+    static func returnTitle(for key: UIReturnKeyType) -> String? {
+        switch key {
+        case .go: return "Ir"
+        case .google, .yahoo, .search: return "Buscar"
+        case .join: return "Unir"
+        case .next: return "Siguiente"
+        case .route: return "Ruta"
+        case .send: return "Enviar"
+        case .done: return "Listo"
+        case .emergencyCall: return "Llamar"
+        case .continue: return "Continuar"
+        default: return nil
+        }
+    }
+
+    private func refresh() {
+        if lastLive.isEmpty {
+            wordsLabel.text = lastStatus
+            wordsLabel.textColor = palette.stripText
+        } else {
+            // Lo que aún no es final se enseña aquí, en gris claro: no se ha escrito.
+            wordsLabel.text = lastLive
+            wordsLabel.textColor = palette.stripText.withAlphaComponent(0.55)
+        }
+        languageButton.title = lastLanguage
+        languageButton.accessibilityValue = lastLanguage == "EN" ? "Inglés" : "Español"
+
+        // El botón principal: ⏸ mientras graba, el micro en pausa y «Dictar» en reposo o tras
+        // un fallo. La 🌐 sigue ahí, así que sin Acceso completo o sin micrófono no hay callejón
+        // sin salida y nunca se cambia de teclado sin querer.
+        switch lastState {
+        case .starting, .recording, .finishing:
+            mainButton.title = nil
+            mainButton.symbol = "pause.fill"
+            mainButton.symbolPointSize = 20
+            mainButton.accessibilityLabel = "Pausar dictado"
+            mainButton.accessibilityHint = "Cierra el micrófono en este teclado; lo dicho se queda escrito."
+            mainWidth.constant = 44
+            mainButton.isEnabled = lastState != .finishing
+        case .paused:
+            mainButton.title = nil
+            mainButton.symbol = "mic.fill"
+            mainButton.symbolPointSize = 19
+            mainButton.accessibilityLabel = "Seguir dictando"
+            mainButton.accessibilityHint = "Vuelve a abrir el micrófono en este mismo teclado."
+            mainWidth.constant = 44
+            mainButton.isEnabled = true
+        case .idle, .error:
+            mainButton.title = "Dictar"
+            mainButton.titleFont = .systemFont(ofSize: 16, weight: .semibold)
+            mainButton.symbol = nil
+            mainButton.accessibilityLabel = "Dictar"
+            mainButton.accessibilityHint = "Abre el micrófono y escribe lo que digas."
+            mainWidth.constant = 88
+            mainButton.isEnabled = true
+        }
+
+        let finishing = lastState == .finishing
+        deleteButton.isEnabled = !finishing
+        if finishing {
+            stopDeleteRepeat()
+        }
+        returnButton.isEnabled = !finishing
     }
 
     // MARK: - Construcción
 
     private func build() {
-        backgroundColor = .systemBackground
+        // El fondo es el del `UIInputView` del sistema; aquí no se pinta nada.
+        backgroundColor = .clear
 
-        statusLabel.font = .preferredFont(forTextStyle: .subheadline)
-        statusLabel.textColor = .secondaryLabel
-        statusLabel.lineBreakMode = .byTruncatingHead
-        statusLabel.numberOfLines = 1
-        statusLabel.textAlignment = .natural
-        statusLabel.translatesAutoresizingMaskIntoConstraints = false
-        statusLabel.accessibilityLabel = "Estado"
-        statusLabel.setContentHuggingPriority(.required, for: .vertical)
+        wordsLabel.font = .systemFont(ofSize: 15.5)
+        wordsLabel.lineBreakMode = .byTruncatingHead
+        wordsLabel.numberOfLines = 1
+        wordsLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        wordsLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        timeLabel.font = .monospacedDigitSystemFont(ofSize: 15, weight: .regular)
-        timeLabel.textColor = .secondaryLabel
+        timeLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
         timeLabel.text = "0:00"
         timeLabel.textAlignment = .right
-        timeLabel.translatesAutoresizingMaskIntoConstraints = false
         timeLabel.setContentHuggingPriority(.required, for: .horizontal)
+        timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        meter.translatesAutoresizingMaskIntoConstraints = false
-        meter.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        meter.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        well.layer.cornerRadius = 22
+        well.layer.cornerCurve = .continuous
+        well.clipsToBounds = true
+        well.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        well.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        scope.translatesAutoresizingMaskIntoConstraints = false
+        well.addSubview(scope)
 
-        style(cancelButton, image: "xmark", label: "Cancelar")
-        style(languageButton, label: "Cambiar de idioma")
-        languageButton.setTitle("ES", for: .normal)
-        style(deleteButton, image: "delete.left", label: "Borrar")
-        style(returnButton, image: "return", label: "Salto de línea")
-        style(globeButton, image: "globe", label: "Teclado")
+        style(mainButton, symbol: "pause.fill", kind: .primary, label: "Pausar dictado")
+        mainButton.isRound = true
+        style(languageButton, kind: .function, label: "Cambiar de idioma")
+        languageButton.title = "ES"
+        languageButton.titleFont = .systemFont(ofSize: 15, weight: .semibold)
+        style(deleteButton, symbol: "delete.left", kind: .function, label: "Borrar")
+        style(spaceButton, kind: .letter, label: "Espacio")
+        spaceButton.title = "espacio"
+        spaceButton.titleFont = .systemFont(ofSize: 15)
+        spaceButton.accessibilityHint = "Mantén pulsado y arrastra para mover el cursor."
+        let trackpad = UILongPressGestureRecognizer(target: self, action: #selector(handleSpaceTrackpad(_:)))
+        trackpad.minimumPressDuration = 0.35
+        trackpad.allowableMovement = 12
+        spaceButton.addGestureRecognizer(trackpad)
+        style(returnButton, symbol: "return", kind: .function, label: "Salto de línea")
+        style(globeButton, symbol: "globe", kind: .function, label: "Teclado siguiente")
+        globeButton.accessibilityHint = "Pasa al teclado siguiente."
 
-        // El ✓ grande, azul; en reposo se convierte en «Dictar».
-        doneButton.translatesAutoresizingMaskIntoConstraints = false
-        doneButton.backgroundColor = .systemBlue
-        doneButton.tintColor = .white
-        doneButton.setTitleColor(.white, for: .normal)
-        doneButton.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
-        doneButton.layer.cornerRadius = 12
-        doneButton.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize: 22, weight: .bold), forImageIn: .normal)
-        doneButton.accessibilityLabel = "Terminar y escribir"
-        doneButton.addTarget(self, action: #selector(doneTapped), for: .touchUpInside)
-        doneButton.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        topRow.axis = .horizontal
+        topRow.alignment = .center
+        topRow.spacing = 8
+        topRow.addArrangedSubview(wordsLabel)
+        topRow.addArrangedSubview(timeLabel)
 
+        bar.axis = .horizontal
+        bar.alignment = .fill
+        bar.spacing = 6
+        bar.addArrangedSubview(well)
+        bar.addArrangedSubview(mainButton)
+
+        for view in [topRow, bar, keyRow] as [UIView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+
+        mainButton.addTarget(self, action: #selector(mainTapped), for: .touchUpInside)
+        languageButton.addTarget(self, action: #selector(languageTapped), for: .touchUpInside)
+        spaceButton.addTarget(self, action: #selector(spaceTapped), for: .touchUpInside)
+        returnButton.addTarget(self, action: #selector(returnTapped), for: .touchUpInside)
         // Borrar: primer borrado al tocar y, si se mantiene, repetición.
         deleteButton.addTarget(self, action: #selector(deleteTouchedDown), for: .touchDown)
         for event in [UIControl.Event.touchUpInside, .touchUpOutside, .touchCancel, .touchDragOutside] {
             deleteButton.addTarget(self, action: #selector(deleteTouchedUp), for: event)
         }
 
-        cancelButton.addTarget(self, action: #selector(cancelTapped), for: .touchUpInside)
-        returnButton.addTarget(self, action: #selector(returnTapped), for: .touchUpInside)
-        languageButton.addTarget(self, action: #selector(languageTapped), for: .touchUpInside)
+        buildKeyRow()
+        mainWidth = mainButton.widthAnchor.constraint(equalToConstant: 88)
 
-        let middle = UIStackView(arrangedSubviews: [meter, timeLabel])
-        middle.axis = .horizontal
-        middle.alignment = .center
-        middle.spacing = 12
-
-        let keys = UIStackView(arrangedSubviews: [
-            cancelButton, languageButton, doneButton, deleteButton, returnButton, globeButton
+        NSLayoutConstraint.activate([
+            topRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            topRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            topRow.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            topRow.heightAnchor.constraint(equalToConstant: 16),
+            bar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6.5),
+            bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6.5),
+            bar.topAnchor.constraint(equalTo: topRow.bottomAnchor, constant: 8),
+            bar.heightAnchor.constraint(equalToConstant: 44),
+            mainButton.heightAnchor.constraint(equalToConstant: 44),
+            mainWidth,
+            scope.leadingAnchor.constraint(equalTo: well.leadingAnchor, constant: 10),
+            scope.trailingAnchor.constraint(equalTo: well.trailingAnchor, constant: -10),
+            scope.topAnchor.constraint(equalTo: well.topAnchor),
+            scope.bottomAnchor.constraint(equalTo: well.bottomAnchor),
+            keyRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6.5),
+            keyRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6.5),
+            keyRow.topAnchor.constraint(greaterThanOrEqualTo: bar.bottomAnchor, constant: 6),
+            keyRow.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6.5),
+            keyRow.heightAnchor.constraint(equalToConstant: KeysRowView.keyHeight)
         ])
-        keys.axis = .horizontal
-        keys.alignment = .fill
-        keys.spacing = 8
-        keys.setContentHuggingPriority(.required, for: .vertical)
 
-        let column = UIStackView(arrangedSubviews: [statusLabel, middle, keys])
-        column.axis = .vertical
-        column.alignment = .fill
-        column.spacing = 10
-        column.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(column)
-
-        globeButton.isHidden = !showsGlobe
-
-        var constraints: [NSLayoutConstraint] = [
-            column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            column.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            column.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
-            statusLabel.heightAnchor.constraint(equalToConstant: 20),
-            middle.heightAnchor.constraint(greaterThanOrEqualToConstant: 56),
-            keys.heightAnchor.constraint(equalToConstant: 52),
-            cancelButton.widthAnchor.constraint(equalToConstant: 44),
-            languageButton.widthAnchor.constraint(equalToConstant: 44),
-            deleteButton.widthAnchor.constraint(equalToConstant: 44),
-            returnButton.widthAnchor.constraint(equalToConstant: 44),
-            globeButton.widthAnchor.constraint(equalToConstant: 44),
-            doneButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 88)
-        ]
-        constraints.append(meter.heightAnchor.constraint(equalToConstant: 52))
-        NSLayoutConstraint.activate(constraints)
-    }
-
-    private func style(_ button: UIButton, image: String? = nil, label: String) {
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.backgroundColor = .tertiarySystemFill
-        button.tintColor = .label
-        button.layer.cornerRadius = 10
-        if let image {
-            button.setImage(UIImage(systemName: image), for: .normal)
-            button.imageView?.contentMode = .scaleAspectFit
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: KeyboardView, _) in
+            view.applyPalette()
+            view.refresh()
         }
-        button.accessibilityLabel = label
+        applyPalette()
     }
 
-    private func schedule(_ interval: TimeInterval, repeats: Bool, _ block: @escaping () -> Void) -> Timer {
-        let timer = Timer(timeInterval: interval, repeats: repeats) { _ in block() }
-        RunLoop.main.add(timer, forMode: .common)
-        return timer
+    private func style(_ key: GloboKeyButton, symbol: String? = nil, kind: GloboKeyButton.Kind, label: String) {
+        key.kind = kind
+        key.symbol = symbol
+        key.accessibilityLabel = label
+    }
+
+    private func buildKeyRow() {
+        var items: [KeysRowView.Item] = [
+            .init(view: languageButton, weight: 1.4),
+            .init(view: deleteButton, weight: 1.5),
+            .init(view: spaceButton, weight: 4.2),
+            .init(view: returnButton, weight: 1.9)
+        ]
+        if showsGlobe {
+            items.append(.init(view: globeButton, weight: 1.4))
+        }
+        keyRow.items = items
+    }
+
+    private func applyPalette() {
+        palette = GloboPalette(isDark: traitCollection.userInterfaceStyle == .dark)
+        well.backgroundColor = palette.wellFill
+        scope.isDark = palette.isDark
+        wordsLabel.textColor = palette.stripText
+        timeLabel.textColor = palette.textMuted
+        for key in [mainButton, languageButton, deleteButton, spaceButton, returnButton, globeButton] {
+            key.palette = palette
+        }
     }
 
     // MARK: - Acciones
 
-    @objc private func cancelTapped() {
-        onCancel?()
-    }
-
-    @objc private func doneTapped() {
-        onDone?()
+    /// ⏸ mientras graba; el micro (o «Dictar») cuando toca seguir.
+    @objc private func mainTapped() {
+        switch lastState {
+        case .starting, .recording:
+            onPause?()
+        default:
+            onResume?()
+        }
     }
 
     @objc private func returnTapped() {
         onReturn?()
+    }
+
+    @objc private func spaceTapped() {
+        guard !trackpadActive else { return }
+        onType?(" ")
+    }
+
+    /// Mantener pulsada la barra espaciadora activa el modo cursor, como en el teclado de Apple.
+    @objc private func handleSpaceTrackpad(_ gesture: UILongPressGestureRecognizer) {
+        let x = gesture.location(in: self).x
+        switch gesture.state {
+        case .began:
+            trackpadActive = true
+            trackpadLastX = x
+            trackpadResidual = 0
+            setTrackpadVisual(active: true)
+            trackpadFeedback.prepare()
+            trackpadFeedback.impactOccurred()
+            trackpadStepFeedback.prepare()
+        case .changed:
+            guard trackpadActive else { return }
+            trackpadResidual += x - trackpadLastX
+            trackpadLastX = x
+            let steps = Int((trackpadResidual / trackpadStep).rounded(.towardZero))
+            if steps != 0 {
+                trackpadResidual -= CGFloat(steps) * trackpadStep
+                onMoveCursor?(steps)
+                trackpadStepFeedback.selectionChanged()
+            }
+        case .ended, .cancelled, .failed:
+            endTrackpad()
+        default:
+            break
+        }
+    }
+
+    private func setTrackpadVisual(active: Bool) {
+        let dimmed: CGFloat = active ? 0.35 : 1
+        bar.alpha = dimmed
+        for key in [languageButton, deleteButton, returnButton, globeButton] {
+            key.alpha = key.isEnabled ? dimmed : 0.4
+        }
+        spaceButton.title = active ? "←  cursor  →" : "espacio"
+    }
+
+    func endTrackpad() {
+        guard trackpadActive else { return }
+        trackpadActive = false
+        trackpadResidual = 0
+        setTrackpadVisual(active: false)
     }
 
     @objc private func languageTapped() {
@@ -235,58 +387,20 @@ final class KeyboardView: UIView {
         }
     }
 
-    @objc private func deleteTouchedUp() {
+    func stopDeleteRepeat() {
         deleteDelay?.invalidate()
         deleteDelay = nil
         deleteRepeat?.invalidate()
         deleteRepeat = nil
     }
-}
 
-/// Barras que suben y bajan con el nivel de voz (0..1), sin animación propia: la mueve
-/// el CADisplayLink del teclado.
-final class LevelMeterView: UIView {
-    private static let factors: [CGFloat] = [0.45, 0.7, 1, 0.8, 0.55, 0.8, 1, 0.7, 0.45]
-
-    var level: Float = 0 {
-        didSet {
-            guard abs(level - oldValue) > 0.01 else { return }
-            setNeedsDisplay()
-        }
+    @objc private func deleteTouchedUp() {
+        stopDeleteRepeat()
     }
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear
-        isOpaque = false
-        isUserInteractionEnabled = false
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) no se usa")
-    }
-
-    override func tintColorDidChange() {
-        super.tintColorDidChange()
-        setNeedsDisplay()
-    }
-
-    override func draw(_ rect: CGRect) {
-        let count = Self.factors.count
-        let gap: CGFloat = 3
-        let width = (rect.width - gap * CGFloat(count - 1)) / CGFloat(count)
-        guard width > 0 else { return }
-        tintColor.setFill()
-        let clamped = CGFloat(max(0, min(1, level)))
-        for index in 0..<count {
-            let height = max(3, rect.height * clamped * Self.factors[index])
-            let bar = CGRect(
-                x: CGFloat(index) * (width + gap),
-                y: rect.midY - height / 2,
-                width: width,
-                height: height
-            )
-            UIBezierPath(roundedRect: bar, cornerRadius: width / 2).fill()
-        }
+    private func schedule(_ interval: TimeInterval, repeats: Bool, _ block: @escaping () -> Void) -> Timer {
+        let timer = Timer(timeInterval: interval, repeats: repeats) { _ in block() }
+        RunLoop.main.add(timer, forMode: .common)
+        return timer
     }
 }

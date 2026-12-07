@@ -3,36 +3,30 @@ import CoreMedia
 import Foundation
 import Speech
 
-/// La línea de arriba del teclado: lo que Apple ya dio por final y el tramo provisional.
-struct LiveLine {
-    static let empty = LiveLine(finals: "", volatile: "")
-
-    /// Tramos finales unidos; lleva el espacio de separación al final si viene el provisional.
-    let finals: String
-    /// El tramo provisional de ahora, sin espacios de sobra.
-    let volatile: String
-
-    var isEmpty: Bool { finals.isEmpty && volatile.isEmpty }
-}
-
 /// El reconocimiento de voz de Apple dentro del teclado, en el propio iPhone:
 /// `SpeechAnalyzer` + `SpeechTranscriber`, con `DictationTranscriber` de reserva.
 /// Adaptado de hex (MIT): ios/HEXKeyboard/AppleLiveTranscriber.swift.
 @MainActor
 final class Transcriber {
     enum Outcome {
-        case text(String)
+        /// Se entendió algo y ya se fue avisando tramo a tramo con `onFinal`.
+        case heard
+        /// No se entendió nada: no hay nada escrito que reclamar.
         case empty
     }
 
-    /// Lo que va entendiendo: finales y provisional, para la línea de arriba.
-    var onLive: ((LiveLine) -> Void)?
+    /// El tramo provisional de ahora, sin espacios de sobra: solo se enseña, no se escribe.
+    var onLive: ((String) -> Void)?
+    /// Cada tramo que Apple da por final, ya recortado: esto sí se escribe.
+    var onFinal: ((String) -> Void)?
     /// El modelo no está, el idioma no vale o el analizador falla.
     var onFailure: ((String) -> Void)?
     /// Solo después de `finish()`.
     var onOutcome: ((Outcome) -> Void)?
 
     private let inputFormat: AVAudioFormat
+    /// Palabras del campo (nombres propios, marcas) que conviene que el modelo ya conozca.
+    private let contextualStrings: [String]
     private let input: AsyncStream<AnalyzerInput>
     private let continuation: AsyncStream<AnalyzerInput>.Continuation
     private var analyzer: SpeechAnalyzer?
@@ -41,7 +35,7 @@ final class Transcriber {
     private var setup: Task<Void, Never>?
     private var reading: Task<Void, Never>?
     private var pending: [Data] = []
-    private var finals: [String] = []
+    private var heard = false
     private var fedFrames: AVAudioFramePosition = 0
     private var started = false
     private var finished = false
@@ -49,7 +43,7 @@ final class Transcriber {
     private var cancelled = false
     private var failed = false
 
-    init?(locale: Locale, sampleRate: Double) {
+    init?(locale: Locale, sampleRate: Double, contextualStrings: [String] = []) {
         guard let format = AVAudioFormat(
             commonFormat: .pcmFormatInt16,
             sampleRate: sampleRate,
@@ -59,6 +53,7 @@ final class Transcriber {
             return nil
         }
         inputFormat = format
+        self.contextualStrings = contextualStrings
         // Sin límite: la máquina no deja grabar más de 120 s y el peor caso son unos pocos MB.
         // Un tope como `.bufferingNewest(64)` tiraría audio si el analizador se atrasa.
         (input, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self, bufferingPolicy: .unbounded)
@@ -75,9 +70,10 @@ final class Transcriber {
         feed(data)
     }
 
-    /// Cierra el micro: los resultados finales llegarán a `onOutcome`. Si el analizador aún
-    /// se está preparando no se cierra nada: la puesta en marcha vacía lo guardado y termina
-    /// después, porque `yield` sobre un stream ya cerrado se perdería.
+    /// Cierra el micro: los tramos que falten llegarán a `onFinal` y el final del stream a
+    /// `onOutcome`. Si el analizador aún se está preparando no se cierra nada: la puesta en
+    /// marcha vacía lo guardado y termina después, porque `yield` sobre un stream ya cerrado
+    /// se perdería.
     func finish() {
         guard !finished, !cancelled else { return }
         finished = true
@@ -90,6 +86,7 @@ final class Transcriber {
         guard !cancelled else { return }
         cancelled = true
         onLive = nil
+        onFinal = nil
         onFailure = nil
         onOutcome = nil
         continuation.finish()
@@ -118,19 +115,34 @@ final class Transcriber {
             case .installed:
                 break
             case .downloadable:
-                self.fail("Abre Globo para descargar el idioma.")
+                self.fail("Abre Sotto para descargar el idioma.")
                 return
             case .unsupported:
                 self.fail("Apple no reconoce este idioma en este iPhone.")
                 return
             }
             guard !self.cancelled else { return }
-            guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module.raw]) else {
+            // `bestAvailableAudioFormat` puede no dar nada (con `DictationTranscriber`, por
+            // ejemplo). Se prueba entonces con Float32 al ritmo de entrada: el analizador lo
+            // acepta o lo rechaza en `prepareToAnalyze(in:)`, y ahí ya hay un error que enseñar.
+            let best = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module.raw])
+            guard let format = best ?? AVAudioFormat(
+                commonFormat: .pcmFormatFloat32,
+                sampleRate: self.inputFormat.sampleRate,
+                channels: 1,
+                interleaved: false
+            ) else {
                 self.fail("No hay un formato de audio compatible.")
                 return
             }
+            // El detector solo sirve acompañado de un transcriptor: apaga la transcripción
+            // cuando hay silencio y ahorra batería sin cambiar lo que se escribe.
+            let detector = SpeechDetector(
+                detectionOptions: .init(sensitivityLevel: .medium),
+                reportResults: false
+            )
             let analyzer = SpeechAnalyzer(
-                modules: [module.raw],
+                modules: [detector, module.raw],
                 options: SpeechAnalyzer.Options(priority: .userInitiated, modelRetention: .whileInUse)
             )
             do {
@@ -143,11 +155,27 @@ final class Transcriber {
                 await analyzer.cancelAndFinishNow()
                 return
             }
+            let converter: AVAudioConverter?
+            if format == self.inputFormat {
+                converter = nil
+            } else {
+                guard let created = AVAudioConverter(from: self.inputFormat, to: format) else {
+                    await analyzer.cancelAndFinishNow()
+                    self.fail("No hay un formato de audio compatible.")
+                    return
+                }
+                converter = created
+            }
             self.analyzer = analyzer
             self.analyzerFormat = format
-            self.converter = format == self.inputFormat ? nil : AVAudioConverter(from: self.inputFormat, to: format)
+            self.converter = converter
             self.reading = Task { [weak self] in
                 await self?.consume(module)
+            }
+            if !self.contextualStrings.isEmpty {
+                let context = AnalysisContext()
+                context.contextualStrings[.general] = self.contextualStrings
+                try? await analyzer.setContext(context)
             }
             do {
                 try await analyzer.start(inputSequence: input)
@@ -155,6 +183,7 @@ final class Transcriber {
                 self.fail("No he podido empezar a transcribir.")
                 return
             }
+            guard !self.cancelled, !self.failed else { return }
             self.started = true
             let held = self.pending
             self.pending = []
@@ -190,24 +219,16 @@ final class Transcriber {
 
     private func receive(_ text: String, isFinal: Bool) {
         guard !cancelled, !failed else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if isFinal {
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                finals.append(trimmed)
-            }
-            emitLive(volatile: "")
+            // Se escribe ya, y la línea de arriba se queda libre para el tramo siguiente.
+            onLive?("")
+            guard !trimmed.isEmpty else { return }
+            heard = true
+            onFinal?(trimmed)
         } else {
-            emitLive(volatile: text)
+            onLive?(trimmed)
         }
-    }
-
-    /// La línea de arriba: lo final y, detrás, lo provisional de ahora. El usuario ve así
-    /// lo que ya se ha entendido, que no se esfuma al cerrarse cada tramo.
-    private func emitLive(volatile: String) {
-        let head = Self.joined(finals)
-        let tail = volatile.trimmingCharacters(in: .whitespacesAndNewlines)
-        let space = !head.isEmpty && !tail.isEmpty && Self.joins(head, tail)
-        onLive?(LiveLine(finals: space ? head + " " : head, volatile: tail))
     }
 
     // MARK: - Audio y final
@@ -242,8 +263,25 @@ final class Transcriber {
         continuation.yield(AnalyzerInput(buffer: buffer, bufferStartTime: start))
     }
 
+    /// Con remuestreo (48 kHz -> 16 kHz) el conversor guarda los últimos milisegundos dentro:
+    /// se le pide el resto o la última sílaba se queda sin transcribir.
+    private func flushConverter() {
+        guard let converter, let format = analyzerFormat else { return }
+        guard let converted = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024) else { return }
+        var error: NSError?
+        converter.convert(to: converted, error: &error) { _, status in
+            status.pointee = .endOfStream
+            return nil
+        }
+        guard error == nil, converted.frameLength > 0 else { return }
+        let start = CMTime(value: fedFrames, timescale: CMTimeScale(format.sampleRate))
+        fedFrames += AVAudioFramePosition(converted.frameLength)
+        continuation.yield(AnalyzerInput(buffer: converted, bufferStartTime: start))
+    }
+
     /// Cierra el stream (nada más entra) y pide al analizador que termine con lo que tiene.
     private func finishNow() {
+        flushConverter()
         continuation.finish()
         guard let analyzer else {
             deliver()
@@ -261,30 +299,8 @@ final class Transcriber {
     private func deliver() {
         guard !cancelled, !failed, !delivered else { return }
         delivered = true
-        let text = Self.joined(finals)
-        onOutcome?(text.isEmpty ? .empty : .text(text))
-    }
-
-    /// Une los tramos finales con un espacio cuando los dos lados son letras o números:
-    /// Apple corta la transcripción por pausas y no siempre deja el espacio.
-    private static func joined(_ segments: [String]) -> String {
-        var text = ""
-        for segment in segments {
-            let trimmed = segment.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-            if joins(text, trimmed) {
-                text += " "
-            }
-            text += trimmed
-        }
-        return text
-    }
-
-    /// ¿Los dos trozos se separan con un espacio? Solo si acaban y empiezan en letra o número
-    /// (un «_» dictado, por ejemplo, va pegado).
-    private static func joins(_ left: String, _ right: String) -> Bool {
-        guard let last = left.last, let first = right.first else { return false }
-        return (last.isLetter || last.isNumber) && (first.isLetter || first.isNumber)
+        // Nada que devolver: lo que se entendió se escribió en `onFinal` según llegaba.
+        onOutcome?(heard ? .heard : .empty)
     }
 
     private func fail(_ message: String) {
