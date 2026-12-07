@@ -6,7 +6,6 @@ import Foundation
 final class SettingsModel: ObservableObject {
     @Published var language: String { didSet { save() } }
     @Published var autoStart: Bool { didSet { save() } }
-    @Published var returnAfterInsert: Bool { didSet { save() } }
     @Published var silenceStopMs: Int { didSet { save() } }
     @Published var spokenPunctuation: Bool { didSet { save() } }
 
@@ -16,7 +15,6 @@ final class SettingsModel: ObservableObject {
         let preferences = GloboPreferences.load()
         language = preferences.language
         autoStart = preferences.autoStart
-        returnAfterInsert = preferences.returnAfterInsert
         silenceStopMs = preferences.silenceStopMs
         spokenPunctuation = preferences.spokenPunctuation
     }
@@ -27,7 +25,6 @@ final class SettingsModel: ObservableObject {
         let preferences = GloboPreferences.load()
         if language != preferences.language { language = preferences.language }
         if autoStart != preferences.autoStart { autoStart = preferences.autoStart }
-        if returnAfterInsert != preferences.returnAfterInsert { returnAfterInsert = preferences.returnAfterInsert }
         if silenceStopMs != preferences.silenceStopMs { silenceStopMs = preferences.silenceStopMs }
         if spokenPunctuation != preferences.spokenPunctuation { spokenPunctuation = preferences.spokenPunctuation }
     }
@@ -37,7 +34,6 @@ final class SettingsModel: ObservableObject {
         var preferences = GloboPreferences.load()
         preferences.language = language
         preferences.autoStart = autoStart
-        preferences.returnAfterInsert = returnAfterInsert
         preferences.silenceStopMs = silenceStopMs
         preferences.spokenPunctuation = spokenPunctuation
         preferences.save()

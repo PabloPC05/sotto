@@ -45,7 +45,7 @@ struct SetupView: View {
                     StepRow(
                         done: false,
                         title: "Añadir el teclado",
-                        detail: "Ajustes › General › Teclado › Teclados › Añadir teclado › Globo. Al cambiar con 🌐 empieza a dictar; ✓ escribe lo dicho y vuelve solo.",
+                        detail: "Ajustes › General › Teclado › Teclados › Añadir teclado › Globo. Al cambiar con 🌐 empieza a dictar y lo que dices se escribe según lo dices; ⏸ lo pausa sin salir del teclado.",
                         actionTitle: "Abrir Ajustes"
                     ) {
                         openSettings()
@@ -77,9 +77,8 @@ struct SetupView: View {
                     .pickerStyle(.segmented)
 
                     Toggle("Empezar a grabar al aparecer", isOn: $settings.autoStart)
-                    Toggle("Volver al teclado anterior al terminar", isOn: $settings.returnAfterInsert)
 
-                    Picker("Cortar solo tras un silencio", selection: $settings.silenceStopMs) {
+                    Picker("Pausar solo tras un silencio", selection: $settings.silenceStopMs) {
                         Text("No").tag(0)
                         Text("1,5 s").tag(1500)
                         Text("2,5 s").tag(2500)

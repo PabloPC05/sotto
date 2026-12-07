@@ -3,6 +3,7 @@ import UIKit
 
 /// El teclado: convierte su vida (aparecer, botones, audio, transcripción) en eventos de
 /// la máquina del núcleo y ejecuta las acciones que esta devuelve, en el orden de globo.h.
+/// Lo que el reconocedor da por final se escribe en el campo según llega: no hay botón de ✓.
 @MainActor
 final class KeyboardViewController: UIInputViewController {
     private let ui = KeyboardView(frame: .zero)
@@ -14,10 +15,12 @@ final class KeyboardViewController: UIInputViewController {
     private var displayLink: CADisplayLink?
 
     private var message = ""
-    private var liveLine = LiveLine.empty
-    private var pendingTranscript: String?
+    /// El tramo que Apple aún no da por final: solo se ve en la línea de arriba.
+    private var liveLine = ""
     private var captureRate: Double = 16_000
     private var captureStarted = false
+    /// Muestras ya cerradas en este teclado: el tiempo no vuelve a 0 al reanudar.
+    private var elapsedMs: UInt64 = 0
 
     private let maxDurationMs = 120_000
     private let noSpeechTimeoutMs = 8_000
@@ -50,7 +53,7 @@ final class KeyboardViewController: UIInputViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         addKeyboardView()
-        machine = GloboMachine(autoStart: preferences.autoStart, returnAfterInsert: preferences.returnAfterInsert)
+        machine = GloboMachine(autoStart: preferences.autoStart)
         let capture = WebCapture(host: view)
         capture.onEvent = { [weak self] event in self?.handleCapture(event) }
         self.capture = capture
@@ -63,7 +66,7 @@ final class KeyboardViewController: UIInputViewController {
         let current = state
         // Ajustes nuevos solo en reposo: a mitad de un dictado manda la máquina que empezó.
         if machine == nil || current == .idle || current == .error {
-            machine = GloboMachine(autoStart: loaded.autoStart, returnAfterInsert: loaded.returnAfterInsert)
+            machine = GloboMachine(autoStart: loaded.autoStart)
         }
         preferences = loaded
         ui.showsGlobe = needsInputModeSwitchKey
@@ -74,6 +77,7 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         ui.stopDeleteRepeat()
+        // Aquí el proxy todavía escribe: la máquina pide INSERT_TEXT antes de tirar la captura.
         send(.disappear)
         stopDisplayLink()
     }
@@ -108,14 +112,8 @@ final class KeyboardViewController: UIInputViewController {
         height.priority = UILayoutPriority(999)
         height.isActive = true
 
-        ui.onCancel = { [weak self] in self?.send(.tapCancel) }
-        ui.onDone = { [weak self] in
-            guard let self else { return }
-            switch self.state {
-            case .idle, .error: self.send(.tapDictate)
-            default: self.send(.tapDone)
-            }
-        }
+        ui.onPause = { [weak self] in self?.send(.tapPause) }
+        ui.onResume = { [weak self] in self?.send(.tapResume) }
         ui.onDelete = { [weak self] in self?.textDocumentProxy.deleteBackward() }
         ui.onReturn = { [weak self] in self?.textDocumentProxy.insertText("\n") }
         ui.onLanguage = { [weak self] in self?.toggleLanguage() }
@@ -144,6 +142,7 @@ final class KeyboardViewController: UIInputViewController {
         case .starting: return "Abriendo micro…"
         case .recording: return "Escuchando"
         case .finishing: return "Transcribiendo…"
+        case .paused: return message.isEmpty ? "En pausa" : message
         case .error: return message.isEmpty ? "No he podido grabar." : message
         case .idle: return message.isEmpty ? "Pulsa Dictar y habla" : message
         }
@@ -158,17 +157,15 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func execute(_ actions: GloboActions) {
-        // Orden documentado en core/include/globo.h.
+        // Orden documentado en core/include/globo.h: primero el texto que quede sin escribir
+        // (el proxy aún vale al desaparecer), luego cerrar o tirar la captura y al final abrir.
+        if actions.contains(.insertText) {
+            insertLive()
+        }
         if actions.contains(.discard) {
             discardCapture()
         } else if actions.contains(.stopCapture) {
             stopCapture()
-        }
-        if actions.contains(.insertText) {
-            insertTranscript()
-        }
-        if actions.contains(.switchKeyboard) {
-            advanceToNextInputMode()
         }
         if actions.contains(.startCapture) {
             startCapture()
@@ -182,8 +179,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func startCapture() {
         message = ""
-        liveLine = .empty
-        pendingTranscript = nil
+        liveLine = ""
         captureStarted = false
         captureRate = defaultCaptureRate
         transcriber?.cancel()
@@ -210,9 +206,13 @@ final class KeyboardViewController: UIInputViewController {
         capture?.start()
     }
 
+    /// Pausa: se cierra el micro y el reconocedor termina de escribir lo último. Nada de
+    /// cambiar de teclado.
     private func stopCapture() {
         capture?.stop()
         stopDisplayLink()
+        elapsedMs += audio?.elapsedMs ?? 0
+        ui.setTime(milliseconds: elapsedMs)
         transcriber?.finish()
     }
 
@@ -222,8 +222,9 @@ final class KeyboardViewController: UIInputViewController {
         transcriber?.cancel()
         transcriber = nil
         audio = nil
-        liveLine = .empty
+        liveLine = ""
         captureStarted = false
+        elapsedMs = 0
         ui.setLevel(0)
         ui.setTime(milliseconds: 0)
     }
@@ -318,6 +319,11 @@ final class KeyboardViewController: UIInputViewController {
             self.liveLine = line
             self.refresh()
         }
+        // Cada tramo final se escribe ya, con el campo tal y como está en ese momento.
+        transcriber.onFinal = { [weak self, weak transcriber] segment in
+            guard let self, let transcriber, self.transcriber === transcriber else { return }
+            self.insert(segment)
+        }
         transcriber.onFailure = { [weak self, weak transcriber] reason in
             guard let self, let transcriber, self.transcriber === transcriber else { return }
             self.failed(reason)
@@ -329,26 +335,45 @@ final class KeyboardViewController: UIInputViewController {
         self.transcriber = transcriber
     }
 
+    /// Lo que se inserta: el tramo formateado con lo que hay antes y después del cursor, para
+    /// que el espacio y la mayúscula salgan bien respecto a lo que ya está escrito.
+    private func formatted(_ segment: String) -> String {
+        let before = String((textDocumentProxy.documentContextBeforeInput ?? "").suffix(200))
+        let after = String((textDocumentProxy.documentContextAfterInput ?? "").prefix(200))
+        return GloboFormat.insertable(
+            segment,
+            language: preferences.language,
+            before: before,
+            after: after,
+            spokenPunctuation: preferences.spokenPunctuation
+        )
+    }
+
+    private func insert(_ segment: String) {
+        let text = formatted(segment)
+        guard !text.isEmpty else { return }
+        textDocumentProxy.insertText(text)
+    }
+
+    /// Escribe lo que queda en la línea provisional, que aún no es final. Es lo que se hace al
+    /// salir del teclado: lo dicho hasta ahí no se pierde.
+    private func insertLive() {
+        let pending = liveLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        liveLine = ""
+        guard !pending.isEmpty else { return }
+        insert(pending)
+    }
+
     private func finished(_ outcome: Transcriber.Outcome) {
-        liveLine = .empty
+        liveLine = ""
+        guard state == .finishing else {
+            refresh()
+            return
+        }
         switch outcome {
-        case .text(let transcript):
-            let before = String((textDocumentProxy.documentContextBeforeInput ?? "").suffix(200))
-            let after = String((textDocumentProxy.documentContextAfterInput ?? "").prefix(200))
-            let text = GloboFormat.insertable(
-                transcript,
-                language: preferences.language,
-                before: before,
-                after: after,
-                spokenPunctuation: preferences.spokenPunctuation
-            )
-            if text.isEmpty {
-                message = "No te he oído"
-                send(.transcriptEmpty)
-            } else {
-                pendingTranscript = text
-                send(.transcriptReady)
-            }
+        case .heard:
+            message = ""
+            send(.transcriptReady)
         case .empty:
             message = "No te he oído"
             send(.transcriptEmpty)
@@ -357,22 +382,15 @@ final class KeyboardViewController: UIInputViewController {
 
     private func failed(_ reason: String) {
         message = reason
-        liveLine = .empty
+        liveLine = ""
         switch state {
         case .starting, .recording:
             send(.captureFailed)
         case .finishing:
             send(.transcriptFailed)
-        case .idle, .error:
+        case .idle, .paused, .error:
             refresh()
         }
-    }
-
-    private func insertTranscript() {
-        guard let text = pendingTranscript else { return }
-        pendingTranscript = nil
-        guard !text.isEmpty else { return }
-        textDocumentProxy.insertText(text)
     }
 
     // MARK: - Idioma
@@ -381,7 +399,7 @@ final class KeyboardViewController: UIInputViewController {
         preferences.language = preferences.otherLanguage
         preferences.save()
         message = ""
-        liveLine = .empty
+        liveLine = ""
         guard state == .starting || state == .recording else {
             refresh()
             return
@@ -391,6 +409,7 @@ final class KeyboardViewController: UIInputViewController {
         stopDisplayLink()
         ui.setLevel(0)
         ui.setTime(milliseconds: 0)
+        elapsedMs = 0
         captureStarted = false
         captureRate = defaultCaptureRate
         audio = makeAudio(rate: defaultCaptureRate)
@@ -419,7 +438,7 @@ final class KeyboardViewController: UIInputViewController {
     fileprivate func tick() {
         guard let audio else { return }
         ui.setLevel(audio.level)
-        ui.setTime(milliseconds: audio.elapsedMs)
+        ui.setTime(milliseconds: elapsedMs + audio.elapsedMs)
     }
 
     private func playHaptic() {

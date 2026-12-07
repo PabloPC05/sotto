@@ -28,7 +28,7 @@ struct GloboPalette {
     var functionFill: UIColor { isDark ? UIColor(white: 1, alpha: 0.26) : UIColor(white: 0, alpha: 0.065) }
     var keyPressedFill: UIColor { isDark ? UIColor(white: 1, alpha: 0.32) : Self.rgb(0xD8DCE4) }
     var functionPressedFill: UIColor { isDark ? UIColor(white: 1, alpha: 0.44) : Self.rgb(0xC5C5C9) }
-    /// El azul de acción de Apple: el ✓ y la tecla de retorno.
+    /// El azul de acción de Apple: el botón de dictar y la tecla de retorno.
     var actionFill: UIColor { Self.rgb(0x007AFF) }
     var actionPressedFill: UIColor { Self.rgb(0x0062CC) }
     /// La letra de una tecla.
@@ -70,7 +70,7 @@ final class GloboKeyButton: UIControl {
         case letter
         /// Función (⇧, ⌫, 123, 🌐): keycap gris.
         case function
-        /// La acción principal (✓, Dictar, ↵): keycap azul.
+        /// La acción principal (⏸, el micro, «Dictar», ↵): keycap azul.
         case primary
     }
 
@@ -94,7 +94,8 @@ final class GloboKeyButton: UIControl {
         didSet { setNeedsDisplay() }
     }
 
-    /// Redondo (✕, ✓): el radio es la mitad del alto, como los botones de la barra de hex.
+    /// Redondo (⏸, el micro): el radio es la mitad del alto, como los botones de la barra
+    /// de hex.
     var isRound = false {
         didSet { setNeedsDisplay() }
     }

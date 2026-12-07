@@ -161,11 +161,8 @@ pub unsafe extern "C" fn globo_string_free(s: *mut c_char) {
 /// # Safety
 /// El resultado se libera con `globo_machine_free`.
 #[unsafe(no_mangle)]
-pub extern "C" fn globo_machine_new(
-    auto_start: bool,
-    return_after_insert: bool,
-) -> *mut GloboMachine {
-    Box::into_raw(Box::new(GloboMachine::new(auto_start, return_after_insert)))
+pub extern "C" fn globo_machine_new(auto_start: bool) -> *mut GloboMachine {
+    Box::into_raw(Box::new(GloboMachine::new(auto_start)))
 }
 
 /// # Safety

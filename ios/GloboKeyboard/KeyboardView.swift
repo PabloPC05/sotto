@@ -1,8 +1,8 @@
 import UIKit
 
-/// La interfaz del teclado: la barra de dictado de hex —lo que se va entendiendo, las bolitas, ✕
-/// y ✓— sobre una fila de teclas del sistema. Globo no escribe letras: la 🌐 es el botón de
-/// «dicta y pega». Solo UIKit.
+/// La interfaz del teclado: la barra de dictado de hex —lo que se va entendiendo, las bolitas y
+/// el botón de pausar o de seguir dictando— sobre una fila de teclas del sistema. Globo no
+/// escribe letras: la 🌐 es el botón de «dicta y pega».
 ///
 /// La barra y los keycaps siguen hex (MIT): ios/HEXShared/FullKeyboard/HexKeyViews.swift
 /// (`HexKeyRecordingPanel` y `PanelKeyButton`).
@@ -10,8 +10,9 @@ final class KeyboardView: UIView {
     /// Alto de la barra: lo que ocupa una barra de dictado, sin teclas de letras.
     static let height: CGFloat = 127
 
-    var onCancel: (() -> Void)?
-    var onDone: (() -> Void)?
+    /// El botón principal: ⏸ mientras graba y el micro cuando toca seguir dictando.
+    var onPause: (() -> Void)?
+    var onResume: (() -> Void)?
     var onDelete: (() -> Void)?
     var onReturn: (() -> Void)?
     var onLanguage: (() -> Void)?
@@ -32,20 +33,19 @@ final class KeyboardView: UIView {
     private let scope = DotScopeView(frame: .zero)
     private let topRow = UIStackView()
     private let bar = UIStackView()
-    private let cancelButton = GloboKeyButton(frame: .zero)
-    private let doneButton = GloboKeyButton(frame: .zero)
+    private let mainButton = GloboKeyButton(frame: .zero)
     private let languageButton = GloboKeyButton(frame: .zero)
     private let deleteButton = GloboKeyButton(frame: .zero)
     private let spaceButton = GloboKeyButton(frame: .zero)
     private let returnButton = GloboKeyButton(frame: .zero)
     private let keyRow = KeysRowView(frame: .zero)
-    private var doneWidth: NSLayoutConstraint!
+    private var mainWidth: NSLayoutConstraint!
     private var deleteDelay: Timer?
     private var deleteRepeat: Timer?
     private var palette = GloboPalette(isDark: false)
     private var lastState: GloboState = .idle
     private var lastStatus = ""
-    private var lastLive = LiveLine.empty
+    private var lastLive = ""
     private var lastLanguage = ""
 
     override init(frame: CGRect) {
@@ -65,7 +65,7 @@ final class KeyboardView: UIView {
 
     // MARK: - Estado
 
-    func apply(state: GloboState, status: String, live: LiveLine, language: String) {
+    func apply(state: GloboState, status: String, live: String, language: String) {
         lastState = state
         lastStatus = status
         lastLive = live
@@ -114,52 +114,52 @@ final class KeyboardView: UIView {
 
     private func refresh() {
         if lastLive.isEmpty {
-            wordsLabel.attributedText = nil
             wordsLabel.text = lastStatus
             wordsLabel.textColor = palette.stripText
         } else {
-            wordsLabel.text = nil
-            wordsLabel.attributedText = Self.attributed(lastLive, palette: palette)
+            // Lo que aún no es final se enseña aquí, en gris claro: no se ha escrito.
+            wordsLabel.text = lastLive
+            wordsLabel.textColor = palette.stripText.withAlphaComponent(0.55)
         }
         languageButton.title = lastLanguage
         languageButton.accessibilityValue = lastLanguage == "EN" ? "Inglés" : "Español"
 
-        // En reposo o tras un fallo, el ✓ se convierte en «Dictar»: se puede reintentar. La 🌐 y
-        // ✕ siguen ahí, así que sin Acceso completo o sin micrófono no hay callejón sin salida.
-        let resting = lastState == .idle || lastState == .error
-        if resting {
-            doneButton.symbol = nil
-            doneButton.title = "Dictar"
-            doneButton.titleFont = .systemFont(ofSize: 16, weight: .semibold)
-            doneButton.accessibilityLabel = "Dictar"
-            doneWidth.constant = 88
-        } else {
-            doneButton.title = nil
-            doneButton.symbol = "checkmark"
-            doneButton.symbolPointSize = 21
-            doneButton.accessibilityLabel = "Terminar y escribir"
-            doneWidth.constant = 44
+        // El botón principal: ⏸ mientras graba, el micro en pausa y «Dictar» en reposo o tras
+        // un fallo. La 🌐 sigue ahí, así que sin Acceso completo o sin micrófono no hay callejón
+        // sin salida y nunca se cambia de teclado sin querer.
+        switch lastState {
+        case .starting, .recording, .finishing:
+            mainButton.title = nil
+            mainButton.symbol = "pause.fill"
+            mainButton.symbolPointSize = 20
+            mainButton.accessibilityLabel = "Pausar dictado"
+            mainButton.accessibilityHint = "Cierra el micrófono en este teclado; lo dicho se queda escrito."
+            mainWidth.constant = 44
+            mainButton.isEnabled = lastState != .finishing
+        case .paused:
+            mainButton.title = nil
+            mainButton.symbol = "mic.fill"
+            mainButton.symbolPointSize = 19
+            mainButton.accessibilityLabel = "Seguir dictando"
+            mainButton.accessibilityHint = "Vuelve a abrir el micrófono en este mismo teclado."
+            mainWidth.constant = 44
+            mainButton.isEnabled = true
+        case .idle, .error:
+            mainButton.title = "Dictar"
+            mainButton.titleFont = .systemFont(ofSize: 16, weight: .semibold)
+            mainButton.symbol = nil
+            mainButton.accessibilityLabel = "Dictar"
+            mainButton.accessibilityHint = "Abre el micrófono y escribe lo que digas."
+            mainWidth.constant = 88
+            mainButton.isEnabled = true
         }
+
         let finishing = lastState == .finishing
         deleteButton.isEnabled = !finishing
         if finishing {
             stopDeleteRepeat()
         }
         returnButton.isEnabled = !finishing
-    }
-
-    /// Lo ya entendido en un gris y el tramo provisional en otro, como las palabras de hex.
-    private static func attributed(_ live: LiveLine, palette: GloboPalette) -> NSAttributedString {
-        let font = UIFont.systemFont(ofSize: 15.5)
-        let parts = [(live.finals, palette.stripText), (live.volatile, palette.stripText.withAlphaComponent(0.55))]
-        let line = NSMutableAttributedString()
-        for (text, color) in parts where !text.isEmpty {
-            line.append(NSAttributedString(
-                string: text,
-                attributes: [.font: font, .foregroundColor: color]
-            ))
-        }
-        return line
     }
 
     // MARK: - Construcción
@@ -188,11 +188,8 @@ final class KeyboardView: UIView {
         scope.translatesAutoresizingMaskIntoConstraints = false
         well.addSubview(scope)
 
-        style(cancelButton, symbol: "xmark", kind: .function, label: "Cancelar")
-        cancelButton.accessibilityHint = "Descarta lo grabado y vuelve al teclado anterior."
-        cancelButton.isRound = true
-        style(doneButton, symbol: "checkmark", kind: .primary, label: "Terminar y escribir")
-        doneButton.isRound = true
+        style(mainButton, symbol: "pause.fill", kind: .primary, label: "Pausar dictado")
+        mainButton.isRound = true
         style(languageButton, kind: .function, label: "Cambiar de idioma")
         languageButton.title = "ES"
         languageButton.titleFont = .systemFont(ofSize: 15, weight: .semibold)
@@ -213,17 +210,15 @@ final class KeyboardView: UIView {
         bar.axis = .horizontal
         bar.alignment = .fill
         bar.spacing = 6
-        bar.addArrangedSubview(cancelButton)
         bar.addArrangedSubview(well)
-        bar.addArrangedSubview(doneButton)
+        bar.addArrangedSubview(mainButton)
 
         for view in [topRow, bar, keyRow] as [UIView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
 
-        cancelButton.addTarget(self, action: #selector(cancelTapped), for: .touchUpInside)
-        doneButton.addTarget(self, action: #selector(doneTapped), for: .touchUpInside)
+        mainButton.addTarget(self, action: #selector(mainTapped), for: .touchUpInside)
         languageButton.addTarget(self, action: #selector(languageTapped), for: .touchUpInside)
         spaceButton.addTarget(self, action: #selector(spaceTapped), for: .touchUpInside)
         returnButton.addTarget(self, action: #selector(returnTapped), for: .touchUpInside)
@@ -234,7 +229,7 @@ final class KeyboardView: UIView {
         }
 
         buildKeyRow()
-        doneWidth = doneButton.widthAnchor.constraint(equalToConstant: 88)
+        mainWidth = mainButton.widthAnchor.constraint(equalToConstant: 88)
 
         NSLayoutConstraint.activate([
             topRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
@@ -245,10 +240,8 @@ final class KeyboardView: UIView {
             bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6.5),
             bar.topAnchor.constraint(equalTo: topRow.bottomAnchor, constant: 8),
             bar.heightAnchor.constraint(equalToConstant: 44),
-            cancelButton.widthAnchor.constraint(equalToConstant: 44),
-            cancelButton.heightAnchor.constraint(equalToConstant: 44),
-            doneButton.heightAnchor.constraint(equalToConstant: 44),
-            doneWidth,
+            mainButton.heightAnchor.constraint(equalToConstant: 44),
+            mainWidth,
             scope.leadingAnchor.constraint(equalTo: well.leadingAnchor, constant: 10),
             scope.trailingAnchor.constraint(equalTo: well.trailingAnchor, constant: -10),
             scope.topAnchor.constraint(equalTo: well.topAnchor),
@@ -292,19 +285,21 @@ final class KeyboardView: UIView {
         scope.isDark = palette.isDark
         wordsLabel.textColor = palette.stripText
         timeLabel.textColor = palette.textMuted
-        for key in [cancelButton, doneButton, languageButton, deleteButton, spaceButton, returnButton, globeButton] {
+        for key in [mainButton, languageButton, deleteButton, spaceButton, returnButton, globeButton] {
             key.palette = palette
         }
     }
 
     // MARK: - Acciones
 
-    @objc private func cancelTapped() {
-        onCancel?()
-    }
-
-    @objc private func doneTapped() {
-        onDone?()
+    /// ⏸ mientras graba; el micro (o «Dictar») cuando toca seguir.
+    @objc private func mainTapped() {
+        switch lastState {
+        case .starting, .recording:
+            onPause?()
+        default:
+            onResume?()
+        }
     }
 
     @objc private func returnTapped() {
