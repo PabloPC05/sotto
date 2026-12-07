@@ -1,6 +1,6 @@
-# Globo
+# Habla
 
-Teclado de dictado para iPhone, ligero y en local. **Cambias a Globo con el botón 🌐 y ya
+Teclado de dictado para iPhone, ligero y en local. **Cambias a Habla con el botón 🌐 y ya
 está grabando**: hablas y el texto aparece donde está el cursor según lo dices, sin tocar
 «Dictar» y sin confirmar nada. ⏸ pausa y el micrófono vuelve a abrirse en el mismo teclado.
 
