@@ -44,11 +44,15 @@ final class KeyboardView: UIView {
 
     // MARK: - Estado
 
-    func apply(state: GloboState, status: String, live: String, language: String) {
-        let showsLive = !live.isEmpty
-        statusLabel.text = showsLive ? live : status
-        // Gris para lo provisional; secundario para el mensaje de estado.
-        statusLabel.textColor = showsLive ? .tertiaryLabel : .secondaryLabel
+    func apply(state: GloboState, status: String, live: LiveLine, language: String) {
+        if live.isEmpty {
+            statusLabel.attributedText = nil
+            statusLabel.text = status
+            statusLabel.textColor = .secondaryLabel
+        } else {
+            statusLabel.text = nil
+            statusLabel.attributedText = Self.attributed(live)
+        }
         languageButton.setTitle(language, for: .normal)
 
         let resting = state == .idle || state == .error
@@ -71,6 +75,20 @@ final class KeyboardView: UIView {
     func setTime(milliseconds: UInt64) {
         let seconds = Int(milliseconds / 1000)
         timeLabel.text = String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+
+    /// Lo ya entendido en gris y el tramo provisional más claro, en la misma etiqueta.
+    private static func attributed(_ live: LiveLine) -> NSAttributedString {
+        let font = UIFont.preferredFont(forTextStyle: .subheadline)
+        let parts = [(live.finals, UIColor.secondaryLabel), (live.volatile, UIColor.tertiaryLabel)]
+        let line = NSMutableAttributedString()
+        for (text, color) in parts where !text.isEmpty {
+            line.append(NSAttributedString(
+                string: text,
+                attributes: [.font: font, .foregroundColor: color]
+            ))
+        }
+        return line
     }
 
     // MARK: - Construcción

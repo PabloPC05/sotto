@@ -14,7 +14,7 @@ final class KeyboardViewController: UIInputViewController {
     private var displayLink: CADisplayLink?
 
     private var message = ""
-    private var liveText = ""
+    private var liveLine = LiveLine.empty
     private var pendingTranscript: String?
     private var captureRate: Double = 16_000
     private var captureStarted = false
@@ -98,7 +98,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func refresh() {
         let state = self.state
-        ui.apply(state: state, status: statusText(for: state), live: liveText, language: preferences.pill)
+        ui.apply(state: state, status: statusText(for: state), live: liveLine, language: preferences.pill)
         ui.showsGlobe = needsInputModeSwitchKey
         if state != .recording {
             stopDisplayLink()
@@ -148,7 +148,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func startCapture() {
         message = ""
-        liveText = ""
+        liveLine = .empty
         pendingTranscript = nil
         captureStarted = false
         captureRate = defaultCaptureRate
@@ -188,7 +188,7 @@ final class KeyboardViewController: UIInputViewController {
         transcriber?.cancel()
         transcriber = nil
         audio = nil
-        liveText = ""
+        liveLine = .empty
         captureStarted = false
         ui.setLevel(0)
         ui.setTime(milliseconds: 0)
@@ -269,9 +269,9 @@ final class KeyboardViewController: UIInputViewController {
             failed("No he podido preparar el reconocedor.")
             return
         }
-        transcriber.onVolatile = { [weak self, weak transcriber] text in
+        transcriber.onLive = { [weak self, weak transcriber] line in
             guard let self, let transcriber, self.transcriber === transcriber else { return }
-            self.liveText = text
+            self.liveLine = line
             self.refresh()
         }
         transcriber.onFailure = { [weak self, weak transcriber] reason in
@@ -286,7 +286,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func finished(_ outcome: Transcriber.Outcome) {
-        liveText = ""
+        liveLine = .empty
         switch outcome {
         case .text(let text):
             pendingTranscript = text
@@ -299,7 +299,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func failed(_ reason: String) {
         message = reason
-        liveText = ""
+        liveLine = .empty
         switch state {
         case .starting, .recording:
             send(.captureFailed)
@@ -332,7 +332,7 @@ final class KeyboardViewController: UIInputViewController {
         preferences.language = preferences.otherLanguage
         preferences.save()
         message = ""
-        liveText = ""
+        liveLine = .empty
         guard state == .starting || state == .recording else {
             refresh()
             return

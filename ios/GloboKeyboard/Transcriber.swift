@@ -3,6 +3,18 @@ import CoreMedia
 import Foundation
 import Speech
 
+/// La línea de arriba del teclado: lo que Apple ya dio por final y el tramo provisional.
+struct LiveLine {
+    static let empty = LiveLine(finals: "", volatile: "")
+
+    /// Tramos finales unidos; lleva el espacio de separación al final si viene el provisional.
+    let finals: String
+    /// El tramo provisional de ahora, sin espacios de sobra.
+    let volatile: String
+
+    var isEmpty: Bool { finals.isEmpty && volatile.isEmpty }
+}
+
 /// El reconocimiento de voz de Apple dentro del teclado, en el propio iPhone:
 /// `SpeechAnalyzer` + `SpeechTranscriber`, con `DictationTranscriber` de reserva.
 /// Adaptado de hex (MIT): ios/HEXKeyboard/AppleLiveTranscriber.swift.
@@ -13,8 +25,8 @@ final class Transcriber {
         case empty
     }
 
-    /// Resultados provisionales, para la línea de arriba.
-    var onVolatile: ((String) -> Void)?
+    /// Lo que va entendiendo: finales y provisional, para la línea de arriba.
+    var onLive: ((LiveLine) -> Void)?
     /// El modelo no está, el idioma no vale o el analizador falla.
     var onFailure: ((String) -> Void)?
     /// Solo después de `finish()`.
@@ -77,7 +89,7 @@ final class Transcriber {
     func cancel() {
         guard !cancelled else { return }
         cancelled = true
-        onVolatile = nil
+        onLive = nil
         onFailure = nil
         onOutcome = nil
         continuation.finish()
@@ -183,10 +195,19 @@ final class Transcriber {
             if !trimmed.isEmpty {
                 finals.append(trimmed)
             }
-            onVolatile?("")
+            emitLive(volatile: "")
         } else {
-            onVolatile?(text)
+            emitLive(volatile: text)
         }
+    }
+
+    /// La línea de arriba: lo final y, detrás, lo provisional de ahora. El usuario ve así
+    /// lo que ya se ha entendido, que no se esfuma al cerrarse cada tramo.
+    private func emitLive(volatile: String) {
+        let head = Self.joined(finals)
+        let tail = volatile.trimmingCharacters(in: .whitespacesAndNewlines)
+        let space = !head.isEmpty && !tail.isEmpty && Self.joins(head, tail)
+        onLive?(LiveLine(finals: space ? head + " " : head, volatile: tail))
     }
 
     // MARK: - Audio y final
@@ -251,13 +272,19 @@ final class Transcriber {
         for segment in segments {
             let trimmed = segment.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
-            if let last = text.last, let first = trimmed.first,
-               last.isLetter || last.isNumber, first.isLetter || first.isNumber {
+            if joins(text, trimmed) {
                 text += " "
             }
             text += trimmed
         }
         return text
+    }
+
+    /// ¿Los dos trozos se separan con un espacio? Solo si acaban y empiezan en letra o número
+    /// (un «_» dictado, por ejemplo, va pegado).
+    private static func joins(_ left: String, _ right: String) -> Bool {
+        guard let last = left.last, let first = right.first else { return false }
+        return (last.isLetter || last.isNumber) && (first.isLetter || first.isNumber)
     }
 
     private func fail(_ message: String) {
