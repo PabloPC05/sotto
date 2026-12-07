@@ -137,7 +137,8 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
 
     // MARK: - Página
 
-    /// getUserMedia + AudioContext, 16 kHz si se puede; cada bloque de 1024 muestras va en base64.
+    /// getUserMedia + AudioContext, 16 kHz si se puede; cada bloque va en base64, de 1024 o de
+    /// 2048 muestras según el ritmo que dé WebKit (a 48 kHz son ~42 ms en vez de ~21 ms).
     /// El contador `generation` tira lo que abra un arranque que ya no vale (parar y volver a
     /// arrancar mientras `getUserMedia` sigue esperando), como en hex (MIT):
     /// ios/HEXKeyboard/KeyboardWebCapture.swift.
@@ -165,7 +166,7 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
       try {
         release();
         s = await navigator.mediaDevices.getUserMedia({
-          audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+          audio: { channelCount: 1, echoCancellation: false, noiseSuppression: true, autoGainControl: true }
         });
         if (stale()) return drop(s, null);
         // WebKit no siempre deja elegir el ritmo; entonces vale el que dé, y se informa.
@@ -175,7 +176,9 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
         stream = s;
         ctx = c;
         source = ctx.createMediaStreamSource(stream);
-        node = ctx.createScriptProcessor(1024, 1, 1);
+        // Bloques más largos a ritmos altos: mismo audio, la mitad de mensajes e IPC.
+        const bufferSize = ctx.sampleRate > 24000 ? 2048 : 1024;
+        node = ctx.createScriptProcessor(bufferSize, 1, 1);
         node.onaudioprocess = (event) => {
           if (!running) return;
           const input = event.inputBuffer.getChannelData(0);

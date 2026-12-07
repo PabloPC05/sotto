@@ -25,6 +25,8 @@ final class Transcriber {
     var onOutcome: ((Outcome) -> Void)?
 
     private let inputFormat: AVAudioFormat
+    /// Palabras del campo (nombres propios, marcas) que conviene que el modelo ya conozca.
+    private let contextualStrings: [String]
     private let input: AsyncStream<AnalyzerInput>
     private let continuation: AsyncStream<AnalyzerInput>.Continuation
     private var analyzer: SpeechAnalyzer?
@@ -41,7 +43,7 @@ final class Transcriber {
     private var cancelled = false
     private var failed = false
 
-    init?(locale: Locale, sampleRate: Double) {
+    init?(locale: Locale, sampleRate: Double, contextualStrings: [String] = []) {
         guard let format = AVAudioFormat(
             commonFormat: .pcmFormatInt16,
             sampleRate: sampleRate,
@@ -51,6 +53,7 @@ final class Transcriber {
             return nil
         }
         inputFormat = format
+        self.contextualStrings = contextualStrings
         // Sin límite: la máquina no deja grabar más de 120 s y el peor caso son unos pocos MB.
         // Un tope como `.bufferingNewest(64)` tiraría audio si el analizador se atrasa.
         (input, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self, bufferingPolicy: .unbounded)
@@ -132,8 +135,14 @@ final class Transcriber {
                 self.fail("No hay un formato de audio compatible.")
                 return
             }
+            // El detector solo sirve acompañado de un transcriptor: apaga la transcripción
+            // cuando hay silencio y ahorra batería sin cambiar lo que se escribe.
+            let detector = SpeechDetector(
+                detectionOptions: .init(sensitivityLevel: .medium),
+                reportResults: false
+            )
             let analyzer = SpeechAnalyzer(
-                modules: [module.raw],
+                modules: [detector, module.raw],
                 options: SpeechAnalyzer.Options(priority: .userInitiated, modelRetention: .whileInUse)
             )
             do {
@@ -162,6 +171,11 @@ final class Transcriber {
             self.converter = converter
             self.reading = Task { [weak self] in
                 await self?.consume(module)
+            }
+            if !self.contextualStrings.isEmpty {
+                let context = AnalysisContext()
+                context.contextualStrings[.general] = self.contextualStrings
+                try? await analyzer.setContext(context)
             }
             do {
                 try await analyzer.start(inputSequence: input)
@@ -249,8 +263,25 @@ final class Transcriber {
         continuation.yield(AnalyzerInput(buffer: buffer, bufferStartTime: start))
     }
 
+    /// Con remuestreo (48 kHz -> 16 kHz) el conversor guarda los últimos milisegundos dentro:
+    /// se le pide el resto o la última sílaba se queda sin transcribir.
+    private func flushConverter() {
+        guard let converter, let format = analyzerFormat else { return }
+        guard let converted = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024) else { return }
+        var error: NSError?
+        converter.convert(to: converted, error: &error) { _, status in
+            status.pointee = .endOfStream
+            return nil
+        }
+        guard error == nil, converted.frameLength > 0 else { return }
+        let start = CMTime(value: fedFrames, timescale: CMTimeScale(format.sampleRate))
+        fedFrames += AVAudioFramePosition(converted.frameLength)
+        continuation.yield(AnalyzerInput(buffer: converted, bufferStartTime: start))
+    }
+
     /// Cierra el stream (nada más entra) y pide al analizador que termine con lo que tiene.
     private func finishNow() {
+        flushConverter()
         continuation.finish()
         guard let analyzer else {
             deliver()

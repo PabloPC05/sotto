@@ -57,6 +57,12 @@ final class KeyboardViewController: UIInputViewController {
         let capture = WebCapture(host: view)
         capture.onEvent = { [weak self] event in self?.handleCapture(event) }
         self.capture = capture
+        // Cargar el modelo de voz tarda cerca de un segundo: se deja listo mientras se ve el
+        // teclado, para que la primera pulsación de Dictar no espere.
+        Task { [weak self] in
+            guard let locale = self?.preferences.locale else { return }
+            await SpeechSupport.warmUp(locale: locale)
+        }
         refresh()
     }
 
@@ -307,10 +313,29 @@ final class KeyboardViewController: UIInputViewController {
         AVAudioApplication.shared.recordPermission == .granted || GloboSharedState.microphoneAllowed
     }
 
+    /// Las últimas palabras escritas en el campo: el nombre propio o la marca que el modelo no
+    /// conoce y oiría mal. Como mucho 30, de tres letras o más, sin repetir.
+    private func contextualWords() -> [String] {
+        let text = textDocumentProxy.documentContextBeforeInput ?? ""
+        var seen = Set<String>()
+        var words: [String] = []
+        for piece in text.split(whereSeparator: { !$0.isLetter }).reversed() {
+            let word = String(piece)
+            guard word.count >= 3, seen.insert(word.lowercased()).inserted else { continue }
+            words.append(word)
+            if words.count == 30 { break }
+        }
+        return words
+    }
+
     private func startTranscriber(rate: Double) {
         transcriber?.cancel()
         transcriber = nil
-        guard let transcriber = Transcriber(locale: preferences.locale, sampleRate: rate) else {
+        guard let transcriber = Transcriber(
+            locale: preferences.locale,
+            sampleRate: rate,
+            contextualStrings: contextualWords()
+        ) else {
             failed("El reconocedor no arranca.")
             return
         }

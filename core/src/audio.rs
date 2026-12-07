@@ -7,6 +7,9 @@ const BLOCK_MS: u32 = 20;
 const VOICE_MARGIN_DB: f32 = 12.0;
 /// Ningún bloque por debajo de esto es voz, aunque el ruido estimado sea mínimo.
 const MIN_THRESHOLD_DB: f32 = -50.0;
+/// Techo del suelo que se mide en el primer bloque: si la primera palabra cae justo
+/// ahí, no puede dejar el umbral tan alto que luego no se oiga nada.
+const INITIAL_NOISE_CAP_DB: f32 = -35.0;
 /// Suelo del dBFS: el silencio digital no tiene logaritmo.
 const FLOOR_DB: f32 = -100.0;
 /// Bloques seguidos de voz que hacen falta para dar algo por oído.
@@ -120,10 +123,11 @@ impl GloboAudio {
 
         // El mínimo sigue al ruido de fondo en todos los bloques: baja de golpe a lo más
         // silencioso y sube despacio. El primero hace de sala en reposo, para que un ruido
-        // constante no se tome por voz desde el principio.
+        // constante no se tome por voz desde el principio; con un techo, para que una voz
+        // que empieza en ese mismo bloque no fije un suelo inalcanzable.
         self.noise_db = if !self.floor_ready {
             self.floor_ready = true;
-            db
+            db.min(INITIAL_NOISE_CAP_DB)
         } else if db < self.noise_db {
             db
         } else {
@@ -434,8 +438,8 @@ mod tests {
 
     #[test]
     fn speech_in_the_very_first_block_is_heard_after_a_gap() {
-        // La primera palabra cae en el primer bloque y hace de suelo; el hueco entre
-        // palabras lo baja al ruido de la sala y la voz vuelve a verse.
+        // La primera palabra cae en el primer bloque: el techo deja el suelo en -35 dBFS,
+        // así que los 3 bloques de la regla la dan por oída sin esperar al hueco.
         let mut audio = GloboAudio::new(config(0, 0, 0));
         let mut heard_at = None;
         for chunk in speech(2000, 6000.0, 300, 41).chunks(320) {
@@ -444,9 +448,34 @@ mod tests {
                 heard_at = Some(audio.elapsed_ms());
             }
         }
+        assert_eq!(
+            heard_at,
+            Some(3 * u64::from(BLOCK_MS)),
+            "el primer bloque ya no hace de suelo mudo: {heard_at:?} ms"
+        );
+    }
+
+    #[test]
+    fn a_short_word_in_the_first_block_is_heard_and_stops() {
+        // «Sí» nada más abrir, sin pausa previa: sin el techo, el primer bloque fijaría
+        // el suelo en la voz y el silencio de después no llegaría a cortar.
+        let signal: Vec<i16> = tone(200, 8000.0).into_iter().chain(silence(300)).collect();
+        let mut audio = GloboAudio::new(config(200, 0, 0));
+        let mut stop = None;
+        for chunk in signal.chunks(320) {
+            let verdict = audio.push(chunk);
+            if verdict != CONTINUE && stop.is_none() {
+                stop = Some((verdict, audio.elapsed_ms()));
+            }
+        }
         assert!(
-            matches!(heard_at, Some(ms) if (250..=500).contains(&ms)),
-            "el primer bloque hace de suelo y el hueco la revela: {heard_at:?} ms"
+            audio.heard_speech(),
+            "la palabra se oye desde el primer bloque"
+        );
+        assert_eq!(
+            stop,
+            Some((STOP_SILENCE, 400)),
+            "corta 200 ms después de la palabra"
         );
     }
 
