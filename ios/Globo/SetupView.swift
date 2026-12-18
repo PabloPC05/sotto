@@ -7,6 +7,7 @@ struct SetupView: View {
     @StateObject private var setup = SetupModel()
     @State private var testText = ""
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         NavigationStack {
@@ -75,6 +76,11 @@ struct SetupView: View {
             .navigationTitle("Globo")
             .task {
                 await setup.refresh()
+            }
+            // Los permisos y el teclado se cambian en Ajustes: al volver, se vuelven a mirar.
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .active else { return }
+                Task { await setup.refresh() }
             }
         }
     }
