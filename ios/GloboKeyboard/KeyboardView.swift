@@ -196,11 +196,13 @@ final class KeyboardView: UIView {
         globeButton.isHidden = !showsGlobe
         applyReturnKey()
 
+        // Los cuatro márgenes son positivos: los de salida se anclan al revés para que
+        // `setCompact` pueda compartir un único valor sin invertir el signo de dos.
         let insets = [
             column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            column.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            trailingAnchor.constraint(equalTo: column.trailingAnchor, constant: 10),
             column.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10)
+            bottomAnchor.constraint(equalTo: column.bottomAnchor, constant: 10)
         ]
         let middleMinHeight = middle.heightAnchor.constraint(greaterThanOrEqualToConstant: 56)
         let keysHeight = keys.heightAnchor.constraint(equalToConstant: 52)
