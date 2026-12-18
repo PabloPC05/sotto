@@ -73,7 +73,13 @@ final class SetupModel: ObservableObject {
     }
 
     func canDownload(_ language: String) -> Bool {
-        state(of: language) == .downloadable
+        switch state(of: language) {
+        case .downloadable, .failed:
+            // Un fallo no deja el modelo a medias: reintentar vuelve a pedir la descarga.
+            return true
+        default:
+            return false
+        }
     }
 
     func refresh() async {
