@@ -24,6 +24,10 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
     private var loaded = false
     private var startWhenLoaded = false
     private var capturing = false
+    /// Cada arranque y cada parada la suben. La página repite el número en cada mensaje y
+    /// aquí se tira lo que venga de una captura que ya no es la de ahora: al cambiar de
+    /// idioma quedan paquetes del arranque anterior en el camino.
+    private var generation = 0
 
     init(host: UIView) {
         self.host = host
@@ -58,22 +62,29 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
 
     func start() {
         capturing = true
-        guard let webView, loaded else {
-            startWhenLoaded = true
-            return
-        }
-        webView.evaluateJavaScript("globoStart()") { [weak self] _, error in
-            if let error {
-                self?.onEvent?(.failed(error.localizedDescription))
-            }
-        }
+        generation += 1
+        begin(generation)
     }
 
     func stop() {
         capturing = false
         startWhenLoaded = false
+        generation += 1
         guard let webView, loaded else { return }
-        webView.evaluateJavaScript("globoStop()")
+        webView.evaluateJavaScript("globoStop(\(generation))")
+    }
+
+    /// Pide el micro a la página ya cargada; si aún se está cargando, lo pide al terminar.
+    private func begin(_ generation: Int) {
+        guard let webView, loaded else {
+            startWhenLoaded = true
+            return
+        }
+        startWhenLoaded = false
+        webView.evaluateJavaScript("globoStart(\(generation))") { [weak self] _, error in
+            guard let self, let error, self.generation == generation else { return }
+            self.onEvent?(.failed(error.localizedDescription))
+        }
     }
 
     /// Tras morir el proceso de WebKit, se tira el web view y se carga otro.
@@ -83,6 +94,7 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
     }
 
     func tearDown() {
+        generation += 1
         guard let webView else { return }
         capturing = false
         startWhenLoaded = false
@@ -101,8 +113,7 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         loaded = true
         guard startWhenLoaded else { return }
-        startWhenLoaded = false
-        start()
+        begin(generation)
     }
 
     func webView(
@@ -128,7 +139,11 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
     // MARK: - WKScriptMessageHandler
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
+        guard let body = message.body as? [String: Any] else { return }
+        // Lo que llega de una generación vieja se tira: si no, los paquetes del arranque
+        // anterior se meterían en el reconocedor del idioma nuevo.
+        guard (body["gen"] as? Int) == generation else { return }
+        guard let type = body["type"] as? String else { return }
         switch type {
         case "started":
             onEvent?(.started(sampleRate: (body["rate"] as? Double) ?? 16_000))
@@ -147,12 +162,12 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
     // MARK: - Página
 
     /// getUserMedia + AudioContext, 16 kHz si se puede; cada bloque de 1024 muestras va en base64.
-    /// El contador `generation` tira lo que abra un arranque que ya no vale (parar y volver a
-    /// arrancar mientras `getUserMedia` sigue esperando), como en hex (MIT):
-    /// ios/HEXKeyboard/KeyboardWebCapture.swift.
+    /// La generación la lleva Swift y viaja en cada mensaje: así se tira lo que abra un arranque
+    /// que ya no vale (parar y volver a arrancar mientras `getUserMedia` sigue esperando), como
+    /// en hex (MIT): ios/HEXKeyboard/KeyboardWebCapture.swift.
     private static let page = """
     <!doctype html><meta charset="utf-8"><script>
-    let ctx = null, stream = null, source = null, node = null, running = false, generation = 0;
+    let ctx = null, stream = null, source = null, node = null, running = false, current = 0;
     const post = (m) => webkit.messageHandlers.globo.postMessage(m);
     function release() {
       if (stream) stream.getTracks().forEach((t) => t.stop());
@@ -163,13 +178,13 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
       if (s) s.getTracks().forEach((t) => t.stop());
       if (c) { try { c.close(); } catch (e) {} }
     }
-    async function globoStart() {
+    async function globoStart(gen) {
+      // Un `globoStop` (o otro `globoStart`) mientras esto espera deja `gen` atrás: cierra lo
+      // que acaba de abrir en vez de seguir con dos streams y dos AudioContext.
+      current = gen;
       if (running) return;
       running = true;
-      // Un `globoStop` (o otro `globoStart`) mientras esto espera lo deja obsoleto: cierra lo
-      // que acaba de abrir en vez de seguir con dos streams y dos AudioContext.
-      const start = ++generation;
-      const stale = () => start !== generation;
+      const stale = () => gen !== current;
       let s = null, c = null;
       try {
         release();
@@ -186,7 +201,7 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
         source = ctx.createMediaStreamSource(stream);
         node = ctx.createScriptProcessor(1024, 1, 1);
         node.onaudioprocess = (event) => {
-          if (!running) return;
+          if (!running || stale()) return;
           const input = event.inputBuffer.getChannelData(0);
           const pcm = new Int16Array(input.length);
           for (let i = 0; i < input.length; i++) {
@@ -198,26 +213,26 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
           for (let i = 0; i < bytes.length; i += 0x8000) {
             binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
           }
-          post({ type: "pcm", data: btoa(binary) });
+          post({ type: "pcm", gen: gen, data: btoa(binary) });
         };
         source.connect(node);
         node.connect(ctx.destination);
-        post({ type: "started", rate: ctx.sampleRate });
+        post({ type: "started", gen: gen, rate: ctx.sampleRate });
       } catch (error) {
         if (stale()) return drop(s, c);
         running = false;
         release();
         drop(s, c);
-        post({ type: "error", message: (error && (error.name + ": " + error.message)) || String(error) });
+        post({ type: "error", gen: gen, message: (error && (error.name + ": " + error.message)) || String(error) });
       }
     }
-    function globoStop() {
-      generation++;
+    function globoStop(gen) {
+      current = gen;
       const wasRunning = running;
       running = false;
       if (node) { try { node.onaudioprocess = null; } catch (e) {} }
       release();
-      if (wasRunning) post({ type: "stopped" });
+      if (wasRunning) post({ type: "stopped", gen: gen });
     }
     window.globoStart = globoStart;
     window.globoStop = globoStop;

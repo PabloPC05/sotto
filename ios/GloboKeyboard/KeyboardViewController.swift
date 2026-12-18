@@ -347,14 +347,25 @@ final class KeyboardViewController: UIInputViewController {
             refresh()
             return
         }
-        // Reiniciar la captura con el idioma nuevo, sin salir del teclado. Se vuelve al ritmo
-        // de partida: si el AudioContext da otro, `.started` lo dirá.
+        restartCaptureForLanguage()
+    }
+
+    /// Cambia el idioma a mitad de un dictado sin salir del teclado: se para la captura y se
+    /// arranca otra, que es otra generación, así que lo que quedara en el camino del arranque
+    /// anterior no entra en el reconocedor nuevo. La máquina no se toca: el dictado sigue.
+    private func restartCaptureForLanguage() {
+        // Se vuelve al ritmo de partida: si el AudioContext da otro, `.started` lo dirá.
         captureStarted = false
         captureRate = defaultCaptureRate
         audio = makeAudio(rate: defaultCaptureRate)
+        transcriber?.cancel()
+        transcriber = nil
         startTranscriber(rate: defaultCaptureRate)
+        ui.setLevel(0)
+        ui.setTime(milliseconds: 0)
         capture?.stop()
         capture?.start()
+        refresh()
     }
 
     // MARK: - Medidor y háptica
