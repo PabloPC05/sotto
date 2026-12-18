@@ -32,7 +32,7 @@ final class Transcriber {
     /// Solo después de `finish()`.
     var onOutcome: ((Outcome) -> Void)?
 
-    private let inputFormat: AVAudioFormat
+    private var inputFormat: AVAudioFormat
     private let input: AsyncStream<AnalyzerInput>
     private let continuation: AsyncStream<AnalyzerInput>.Continuation
     private var analyzer: SpeechAnalyzer?
@@ -78,6 +78,31 @@ final class Transcriber {
             return
         }
         feed(data)
+    }
+
+    /// Cambia el ritmo del audio que entra sin tocar el `SpeechAnalyzer`, que tarda en
+    /// prepararse: solo se rehace el conversor contra el formato que pide el analizador.
+    /// Si aún no hay formato del analizador, el nuevo ritmo se usará al arrancar.
+    func updateSampleRate(_ rate: Double) {
+        guard !cancelled, !finished, rate > 0, rate != inputFormat.sampleRate else { return }
+        guard let format = AVAudioFormat(
+            commonFormat: .pcmFormatInt16,
+            sampleRate: rate,
+            channels: 1,
+            interleaved: true
+        ) else {
+            return
+        }
+        inputFormat = format
+        if !started {
+            // Lo guardado está al ritmo viejo: con el formato nuevo se leería mal.
+            pending = []
+        }
+        guard let analyzerFormat else { return }
+        guard prepareConverter(to: analyzerFormat) else {
+            fail("No he podido preparar el conversor de audio.")
+            return
+        }
     }
 
     /// Cierra el micro: los resultados finales llegarán a `onOutcome`. Si el analizador aún
