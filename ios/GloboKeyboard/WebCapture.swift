@@ -60,6 +60,9 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
         webView.loadHTMLString(Self.page, baseURL: URL(string: "https://globo.local/"))
     }
 
+    /// La página ya está cargada: el web view y su proceso de WebKit ya están pagados.
+    var isLoaded: Bool { loaded }
+
     func start() {
         capturing = true
         generation += 1

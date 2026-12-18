@@ -28,6 +28,7 @@ fn format_options(
         context_before,
         context_after,
         spoken_punctuation,
+        vocabulary: ptr::null(),
     }
 }
 
@@ -211,11 +212,53 @@ fn format_keeps_utf8_through_c() {
     assert_eq!(formatted(transcript.as_ptr(), options), "Mañana, ñandú");
 }
 
+/// `GloboFormatOptions` con vocabulario propio (o NULL, para el resto de pruebas).
+fn format_options_with_vocabulary(vocabulary: *const c_char) -> GloboFormatOptions {
+    GloboFormatOptions {
+        language: ptr::null(),
+        context_before: ptr::null(),
+        context_after: ptr::null(),
+        spoken_punctuation: true,
+        vocabulary,
+    }
+}
+
+#[test]
+fn format_replaces_own_terms_after_formatting() {
+    let transcript = c_string("mañana voy con quod y osix");
+    let vocabulary = c_string("Quod\nOSIX");
+    let options = format_options_with_vocabulary(vocabulary.as_ptr());
+    assert_eq!(
+        formatted(transcript.as_ptr(), options),
+        "Mañana voy con Quod y OSIX"
+    );
+
+    // Tras la puntuación hablada: la coma del reconocedor no estorba.
+    let transcript = c_string("hola coma cuod");
+    let vocabulary = c_string("cuod=Quod");
+    let options = format_options_with_vocabulary(vocabulary.as_ptr());
+    assert_eq!(formatted(transcript.as_ptr(), options), "Hola, Quod");
+}
+
+#[test]
+fn format_tolerates_a_null_or_broken_vocabulary() {
+    let transcript = c_string("voy con quod");
+    let options = format_options_with_vocabulary(ptr::null());
+    assert_eq!(formatted(transcript.as_ptr(), options), "Voy con quod");
+
+    let empty = c_string("");
+    let options = format_options_with_vocabulary(empty.as_ptr());
+    assert_eq!(formatted(transcript.as_ptr(), options), "Voy con quod");
+
+    let invalid = c"\xff\xfe";
+    let options = format_options_with_vocabulary(invalid.as_ptr());
+    assert_eq!(formatted(transcript.as_ptr(), options), "Voy con quod");
+}
+
 #[test]
 fn string_free_tolerates_null() {
     unsafe { globo_string_free(ptr::null_mut()) };
 }
-
 #[test]
 fn machine_walks_a_whole_dictation() {
     let machine = globo_machine_new(true, true);
