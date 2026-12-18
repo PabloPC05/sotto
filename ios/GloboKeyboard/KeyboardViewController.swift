@@ -222,8 +222,14 @@ final class KeyboardViewController: UIInputViewController {
         case .stopped:
             break
         case .failed(let reason):
-            // WebKit dice NotAllowedError cuando la app no tiene el micrófono.
-            failed(reason.contains("NotAllowedError") ? "Abre Globo y permite el micrófono para dictar." : reason)
+            // WebKit dice NotAllowedError cuando la app no tiene el micrófono. La marca del App
+            // Group (que cuenta como permiso aunque este proceso no lo vea) está vieja: se
+            // borra para que la app vuelva a pedirlo y el teclado no insista con ella.
+            let notAllowed = reason.contains("NotAllowedError")
+            if notAllowed {
+                GloboSharedState.microphoneAllowed = false
+            }
+            failed(notAllowed ? "Abre Globo y permite el micrófono para dictar." : reason)
         case .processTerminated:
             if state == .starting || state == .recording {
                 failed("El audio se ha cortado. Prueba otra vez.")
