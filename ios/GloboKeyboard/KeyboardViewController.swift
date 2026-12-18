@@ -12,6 +12,7 @@ final class KeyboardViewController: UIInputViewController {
     private var capture: WebCapture?
     private var preferences = GloboPreferences.standard
     private var displayLink: CADisplayLink?
+    private var heightConstraint: NSLayoutConstraint?
 
     private var message = ""
     private var liveLine = LiveLine.empty
@@ -35,6 +36,10 @@ final class KeyboardViewController: UIInputViewController {
         let capture = WebCapture(host: view)
         capture.onEvent = { [weak self] event in self?.handleCapture(event) }
         self.capture = capture
+        // Girar cambia la clase de tamaño y con ella el alto que pide el teclado.
+        registerForTraitChanges([UITraitVerticalSizeClass.self]) { (self: Self, _) in
+            self.updateHeight()
+        }
         refresh()
     }
 
@@ -61,6 +66,20 @@ final class KeyboardViewController: UIInputViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         ui.showsGlobe = needsInputModeSwitchKey
+        updateHeight()
+        // El campo puede cambiar de teclado de retorno sin que cambie el estado del dictado.
+        // Sin `returnKeyType` propio, el proxy devuelve nil y vale el de siempre.
+        ui.returnKeyType = textDocumentProxy.returnKeyType ?? .default
+    }
+
+    deinit {
+        // El teclado se libera en el hilo principal: aquí se sueltan el medidor, la captura
+        // y el reconocedor, que si no seguirían vivos con el micro abierto.
+        MainActor.assumeIsolated {
+            displayLink?.invalidate()
+            transcriber?.cancel()
+            capture?.tearDown()
+        }
     }
 
     // MARK: - Interfaz
@@ -79,9 +98,10 @@ final class KeyboardViewController: UIInputViewController {
             ui.topAnchor.constraint(equalTo: view.topAnchor),
             ui.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
-        let height = view.heightAnchor.constraint(equalToConstant: KeyboardView.height)
+        let height = view.heightAnchor.constraint(equalToConstant: KeyboardView.height(compact: false))
         height.priority = UILayoutPriority(999)
         height.isActive = true
+        heightConstraint = height
 
         ui.onCancel = { [weak self] in self?.send(.tapCancel) }
         ui.onDone = { [weak self] in
@@ -96,8 +116,19 @@ final class KeyboardViewController: UIInputViewController {
         ui.onLanguage = { [weak self] in self?.toggleLanguage() }
     }
 
+    /// En horizontal el iPhone deja poco alto: el teclado pide 156 pt y aprieta la interfaz,
+    /// en vertical sigue en 200 pt.
+    private func updateHeight() {
+        let compact = traitCollection.verticalSizeClass == .compact
+        ui.setCompact(compact)
+        let height = KeyboardView.height(compact: compact)
+        guard heightConstraint?.constant != height else { return }
+        heightConstraint?.constant = height
+    }
+
     private func refresh() {
         let state = self.state
+        ui.returnKeyType = textDocumentProxy.returnKeyType ?? .default
         ui.apply(state: state, status: statusText(for: state), live: liveLine, language: preferences.pill)
         ui.showsGlobe = needsInputModeSwitchKey
         if state != .recording {
@@ -212,8 +243,14 @@ final class KeyboardViewController: UIInputViewController {
         case .stopped:
             break
         case .failed(let reason):
-            // WebKit dice NotAllowedError cuando la app no tiene el micrófono.
-            failed(reason.contains("NotAllowedError") ? "Abre Globo y permite el micrófono para dictar." : reason)
+            // WebKit dice NotAllowedError cuando la app no tiene el micrófono. La marca del App
+            // Group (que cuenta como permiso aunque este proceso no lo vea) está vieja: se
+            // borra para que la app vuelva a pedirlo y el teclado no insista con ella.
+            let notAllowed = reason.contains("NotAllowedError")
+            if notAllowed {
+                GloboSharedState.microphoneAllowed = false
+            }
+            failed(notAllowed ? "Abre Globo y permite el micrófono para dictar." : reason)
         case .processTerminated:
             if state == .starting || state == .recording {
                 failed("El audio se ha cortado. Prueba otra vez.")
@@ -337,21 +374,33 @@ final class KeyboardViewController: UIInputViewController {
             refresh()
             return
         }
-        // Reiniciar la captura con el idioma nuevo, sin salir del teclado. Se vuelve al ritmo
-        // de partida: si el AudioContext da otro, `.started` lo dirá.
+        restartCaptureForLanguage()
+    }
+
+    /// Cambia el idioma a mitad de un dictado sin salir del teclado: se para la captura y se
+    /// arranca otra, que es otra generación, así que lo que quedara en el camino del arranque
+    /// anterior no entra en el reconocedor nuevo. La máquina no se toca: el dictado sigue.
+    private func restartCaptureForLanguage() {
+        // Se vuelve al ritmo de partida: si el AudioContext da otro, `.started` lo dirá.
         captureStarted = false
         captureRate = defaultCaptureRate
         audio = makeAudio(rate: defaultCaptureRate)
+        transcriber?.cancel()
+        transcriber = nil
         startTranscriber(rate: defaultCaptureRate)
+        ui.setLevel(0)
+        ui.setTime(milliseconds: 0)
         capture?.stop()
         capture?.start()
+        refresh()
     }
 
     // MARK: - Medidor y háptica
 
     private func startDisplayLink() {
         stopDisplayLink()
-        let link = CADisplayLink(target: self, selector: #selector(tick))
+        let target = WeakDisplayLinkTarget(self)
+        let link = CADisplayLink(target: target, selector: #selector(WeakDisplayLinkTarget.tick))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 30)
         link.add(to: .main, forMode: .common)
         displayLink = link
@@ -362,7 +411,8 @@ final class KeyboardViewController: UIInputViewController {
         displayLink = nil
     }
 
-    @objc private func tick() {
+    /// Lo llama el proxy del `CADisplayLink`, en el hilo principal.
+    fileprivate func tick() {
         guard let audio else { return }
         ui.setLevel(audio.level)
         ui.setTime(milliseconds: audio.elapsedMs)
@@ -372,5 +422,20 @@ final class KeyboardViewController: UIInputViewController {
         let generator = UIImpactFeedbackGenerator(style: .light)
         generator.prepare()
         generator.impactOccurred()
+    }
+}
+
+/// `CADisplayLink` retiene a su target: este proxy débil evita que retenga el teclado, que es
+/// quien guarda el `CADisplayLink`.
+@MainActor
+private final class WeakDisplayLinkTarget: NSObject {
+    weak var target: KeyboardViewController?
+
+    init(_ target: KeyboardViewController) {
+        self.target = target
+    }
+
+    @objc func tick() {
+        target?.tick()
     }
 }
