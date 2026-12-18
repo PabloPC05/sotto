@@ -17,10 +17,32 @@ final class SetupModel: ObservableObject {
         case failed(String)
     }
 
+    /// El permiso de micrófono. Si ya se denegó, iOS ignora la petición y no vuelve a preguntar:
+    /// la pantalla tiene que mandar a Ajustes en lugar de ofrecer «Permitir».
+    enum MicrophonePermission: Equatable {
+        case undetermined
+        case denied
+        case granted
+
+        init(_ status: AVAudioApplication.recordPermission) {
+            switch status {
+            case .granted:
+                self = .granted
+            case .denied:
+                self = .denied
+            case .undetermined:
+                self = .undetermined
+            @unknown default:
+                self = .undetermined
+            }
+        }
+    }
+
     /// Los dos idiomas de la pastilla, en el orden en que se enseñan.
     static let languages = ["es-ES", "en-US"]
 
-    @Published private(set) var microphone = false
+    @Published private(set) var microphonePermission: MicrophonePermission = .undetermined
+    @Published private(set) var keyboardEnabled = false
     @Published private(set) var models: [String: ModelState] = [:]
 
     private var modules: [String: SpeechSupport.Module] = [:]
@@ -52,15 +74,18 @@ final class SetupModel: ObservableObject {
     }
 
     func canDownload(_ language: String) -> Bool {
-        state(of: language) == .downloadable
+        switch state(of: language) {
+        case .downloadable, .failed:
+            // Un fallo no deja el modelo a medias: reintentar vuelve a pedir la descarga.
+            return true
+        default:
+            return false
+        }
     }
 
     func refresh() async {
-        let granted = AVAudioApplication.shared.recordPermission == .granted
-        microphone = granted
-        // La marca que lee el teclado: dentro de la extensión el permiso es el que el proceso
-        // leyó al abrirse, así que un teclado abierto antes de concederlo seguiría diciendo que no.
-        GloboSharedState.microphoneAllowed = granted
+        setMicrophone(MicrophonePermission(AVAudioApplication.shared.recordPermission))
+        keyboardEnabled = Self.isKeyboardAdded
         for language in Self.languages {
             await check(language)
         }
@@ -69,10 +94,25 @@ final class SetupModel: ObservableObject {
     func requestMicrophone() {
         AVAudioApplication.requestRecordPermission { [weak self] granted in
             Task { @MainActor in
-                self?.microphone = granted
-                GloboSharedState.microphoneAllowed = granted
+                self?.setMicrophone(granted ? .granted : .denied)
             }
         }
+    }
+
+    private func setMicrophone(_ permission: MicrophonePermission) {
+        microphonePermission = permission
+        // La marca que lee el teclado: dentro de la extensión el permiso es el que el proceso
+        // leyó al abrirse, así que un teclado abierto antes de concederlo seguiría diciendo que no.
+        GloboSharedState.microphoneAllowed = permission == .granted
+    }
+
+    /// Si el teclado de Globo está entre los del sistema. La lista de teclados solo se puede
+    /// leer desde la app: la extensión no la ve.
+    private static var isKeyboardAdded: Bool {
+        let identifier = "\(Bundle.main.bundleIdentifier ?? "com.ppardocotos.globo.beta").keyboard"
+        let keyboards = UserDefaults.standard.array(forKey: "AppleKeyboards") as? [String] ?? []
+        // El sistema añade el idioma al identificador según cómo se añadió (`…keyboard-es_ES`).
+        return keyboards.contains { $0 == identifier || $0.hasPrefix("\(identifier)-") }
     }
 
     private func check(_ language: String) async {
