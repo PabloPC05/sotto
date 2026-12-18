@@ -161,6 +161,13 @@ final class Transcriber {
                 self.fail("No he podido empezar a transcribir.")
                 return
             }
+            // Puede haberse fallado mientras arrancaba: `fail` ya cerró el analizador.
+            guard !self.failed else { return }
+            // Se ha cerrado mientras arrancaba: no se vacía lo guardado ni se entrega nada.
+            guard !self.cancelled else {
+                await analyzer.cancelAndFinishNow()
+                return
+            }
             self.started = true
             let held = self.pending
             self.pending = []
