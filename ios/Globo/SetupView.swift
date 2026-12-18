@@ -39,9 +39,9 @@ struct SetupView: View {
                     }
 
                     StepRow(
-                        done: false,
+                        done: setup.keyboardEnabled,
                         title: "Teclado y Acceso completo",
-                        detail: "Ajustes › General › Teclado › Teclados › Añadir teclado › Globo, y activa «Permitir acceso completo».",
+                        detail: keyboardDetail,
                         actionTitle: "Abrir Ajustes"
                     ) {
                         openSettings()
@@ -88,23 +88,29 @@ struct SetupView: View {
     private var microphoneDetail: String {
         switch setup.microphonePermission {
         case .granted:
-            "Concedido."
+            return "Concedido."
         case .denied:
-            "Denegado. Actívalo en Ajustes › Globo › Micrófono."
+            return "Denegado. Actívalo en Ajustes › Globo › Micrófono."
         case .undetermined:
-            "Globo necesita el micrófono para dictar. Nada de lo que digas sale del iPhone."
+            return "Globo necesita el micrófono para dictar. Nada de lo que digas sale del iPhone."
         }
     }
 
     private var microphoneActionTitle: String? {
         switch setup.microphonePermission {
         case .granted:
-            nil
+            return nil
         case .denied:
-            "Abrir Ajustes"
+            return "Abrir Ajustes"
         case .undetermined:
-            "Permitir"
+            return "Permitir"
         }
+    }
+
+    private var keyboardDetail: String {
+        setup.keyboardEnabled
+            ? "Ya está añadido. Recuerda activar «Permitir acceso completo» en Ajustes › General › Teclado › Teclados › Globo."
+            : "Ajustes › General › Teclado › Teclados › Añadir teclado › Globo, y activa «Permitir acceso completo»."
     }
 
     private func openSettings() {

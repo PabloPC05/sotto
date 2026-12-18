@@ -42,6 +42,7 @@ final class SetupModel: ObservableObject {
     static let languages = ["es-ES", "en-US"]
 
     @Published private(set) var microphonePermission: MicrophonePermission = .undetermined
+    @Published private(set) var keyboardEnabled = false
     @Published private(set) var models: [String: ModelState] = [:]
 
     private var modules: [String: SpeechSupport.Module] = [:]
@@ -84,6 +85,7 @@ final class SetupModel: ObservableObject {
 
     func refresh() async {
         setMicrophone(MicrophonePermission(AVAudioApplication.shared.recordPermission))
+        keyboardEnabled = Self.isKeyboardAdded
         for language in Self.languages {
             await check(language)
         }
@@ -102,6 +104,15 @@ final class SetupModel: ObservableObject {
         // La marca que lee el teclado: dentro de la extensión el permiso es el que el proceso
         // leyó al abrirse, así que un teclado abierto antes de concederlo seguiría diciendo que no.
         GloboSharedState.microphoneAllowed = permission == .granted
+    }
+
+    /// Si el teclado de Globo está entre los del sistema. La lista de teclados solo se puede
+    /// leer desde la app: la extensión no la ve.
+    private static var isKeyboardAdded: Bool {
+        let identifier = "\(Bundle.main.bundleIdentifier ?? "com.ppardocotos.globo.beta").keyboard"
+        let keyboards = UserDefaults.standard.array(forKey: "AppleKeyboards") as? [String] ?? []
+        // El sistema añade el idioma al identificador según cómo se añadió (`…keyboard-es_ES`).
+        return keyboards.contains { $0 == identifier || $0.hasPrefix("\(identifier)-") }
     }
 
     private func check(_ language: String) async {
