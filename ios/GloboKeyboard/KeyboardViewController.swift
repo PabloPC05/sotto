@@ -12,6 +12,7 @@ final class KeyboardViewController: UIInputViewController {
     private var capture: WebCapture?
     private var preferences = GloboPreferences.standard
     private var displayLink: CADisplayLink?
+    private var heightConstraint: NSLayoutConstraint?
 
     private var message = ""
     private var liveLine = LiveLine.empty
@@ -35,6 +36,10 @@ final class KeyboardViewController: UIInputViewController {
         let capture = WebCapture(host: view)
         capture.onEvent = { [weak self] event in self?.handleCapture(event) }
         self.capture = capture
+        // Girar cambia la clase de tamaño y con ella el alto que pide el teclado.
+        registerForTraitChanges([UITraitVerticalSizeClass.self]) { (self: Self, _) in
+            self.updateHeight()
+        }
         refresh()
     }
 
@@ -61,6 +66,10 @@ final class KeyboardViewController: UIInputViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         ui.showsGlobe = needsInputModeSwitchKey
+        updateHeight()
+        // El campo puede cambiar de teclado de retorno sin que cambie el estado del dictado.
+        // Sin `returnKeyType` propio, el proxy devuelve nil y vale el de siempre.
+        ui.returnKeyType = textDocumentProxy.returnKeyType ?? .default
     }
 
     deinit {
@@ -89,9 +98,10 @@ final class KeyboardViewController: UIInputViewController {
             ui.topAnchor.constraint(equalTo: view.topAnchor),
             ui.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
-        let height = view.heightAnchor.constraint(equalToConstant: KeyboardView.height)
+        let height = view.heightAnchor.constraint(equalToConstant: KeyboardView.height(compact: false))
         height.priority = UILayoutPriority(999)
         height.isActive = true
+        heightConstraint = height
 
         ui.onCancel = { [weak self] in self?.send(.tapCancel) }
         ui.onDone = { [weak self] in
@@ -106,8 +116,19 @@ final class KeyboardViewController: UIInputViewController {
         ui.onLanguage = { [weak self] in self?.toggleLanguage() }
     }
 
+    /// En horizontal el iPhone deja poco alto: el teclado pide 156 pt y aprieta la interfaz,
+    /// en vertical sigue en 200 pt.
+    private func updateHeight() {
+        let compact = traitCollection.verticalSizeClass == .compact
+        ui.setCompact(compact)
+        let height = KeyboardView.height(compact: compact)
+        guard heightConstraint?.constant != height else { return }
+        heightConstraint?.constant = height
+    }
+
     private func refresh() {
         let state = self.state
+        ui.returnKeyType = textDocumentProxy.returnKeyType ?? .default
         ui.apply(state: state, status: statusText(for: state), live: liveLine, language: preferences.pill)
         ui.showsGlobe = needsInputModeSwitchKey
         if state != .recording {
