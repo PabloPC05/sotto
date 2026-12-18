@@ -161,18 +161,18 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
 
     // MARK: - Página
 
-    /// getUserMedia + AudioContext, 16 kHz si se puede; cada bloque de 1024 muestras va en base64.
+    /// getUserMedia + AudioContext, 16 kHz si se puede; cada bloque de 2048 muestras va en base64.
     /// La generación la lleva Swift y viaja en cada mensaje: así se tira lo que abra un arranque
     /// que ya no vale (parar y volver a arrancar mientras `getUserMedia` sigue esperando), como
     /// en hex (MIT): ios/HEXKeyboard/KeyboardWebCapture.swift.
     private static let page = """
     <!doctype html><meta charset="utf-8"><script>
-    let ctx = null, stream = null, source = null, node = null, running = false, current = 0;
+    let ctx = null, stream = null, source = null, node = null, gain = null, running = false, current = 0;
     const post = (m) => webkit.messageHandlers.globo.postMessage(m);
     function release() {
       if (stream) stream.getTracks().forEach((t) => t.stop());
       if (ctx) { try { ctx.close(); } catch (e) {} }
-      ctx = stream = source = node = null;
+      ctx = stream = source = node = gain = null;
     }
     function drop(s, c) {
       if (s) s.getTracks().forEach((t) => t.stop());
@@ -199,7 +199,12 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
         stream = s;
         ctx = c;
         source = ctx.createMediaStreamSource(stream);
-        node = ctx.createScriptProcessor(1024, 1, 1);
+        // 2048 muestras: con 1024, a 48 kHz tocaba base64 y postMessage cada 21 ms.
+        node = ctx.createScriptProcessor(2048, 1, 1);
+        // A cero: `node` tiene que llegar al destino para que lo llamen, pero el micro no
+        // debe sonar en el altavoz.
+        gain = ctx.createGain();
+        gain.gain.value = 0;
         node.onaudioprocess = (event) => {
           if (!running || stale()) return;
           const input = event.inputBuffer.getChannelData(0);
@@ -215,9 +220,11 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
           }
           post({ type: "pcm", gen: gen, data: btoa(binary) });
         };
-        source.connect(node);
-        node.connect(ctx.destination);
+        // `started` antes de conectar: así el primer `pcm` nunca llega antes que el ritmo.
         post({ type: "started", gen: gen, rate: ctx.sampleRate });
+        source.connect(node);
+        node.connect(gain);
+        gain.connect(ctx.destination);
       } catch (error) {
         if (stale()) return drop(s, c);
         running = false;
