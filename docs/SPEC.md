@@ -140,7 +140,9 @@ extensión: memoria). Límite de memoria de un teclado: unos 60-90 MB; mantenerl
 
 ### Interfaz
 
-Alto fijo de unos 200 pt, colores del sistema (claro y oscuro), textos en español.
+Alto fijo de 200 pt en vertical y 156 pt en horizontal (`verticalSizeClass == .compact`),
+donde encoge el aire alrededor y las teclas para que el contenido siga cabiendo. Colores
+del sistema (claro y oscuro), textos en español.
 
 - Arriba: una línea con lo que va entendiendo (texto provisional en gris, se corta por
   la izquierda si no cabe) o el mensaje de estado («Abriendo micro…», «Escuchando»,
@@ -169,7 +171,8 @@ esencial:
   concede solo `.microphone`.
 - La página: `getUserMedia({audio: {channelCount: 1, echoCancellation: false,
   noiseSuppression: false, autoGainControl: false}})`, `AudioContext({sampleRate: 16000})`,
-  `ScriptProcessor` de 1024 muestras, Float32 → Int16, base64, y `postMessage` por un
+  `ScriptProcessor` de 2048 muestras (con 1024, a 48 kHz tocaba base64 y `postMessage`
+  cada 21 ms), Float32 → Int16, base64, y `postMessage` por un
   `WKScriptMessageHandler` (`{type: "started"}`, `{type: "pcm", data}`,
   `{type: "error", message}`, `{type: "stopped"}`). Al parar, `track.stop()` en todas
   las pistas para que se apague el punto naranja.
