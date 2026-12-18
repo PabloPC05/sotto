@@ -31,6 +31,12 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
         load()
     }
 
+    deinit {
+        // Se libera en el hilo principal, como todo en esta clase: soltar aquí el web view
+        // evita dejar colgado un proceso de WebKit con el micro abierto.
+        MainActor.assumeIsolated { tearDown() }
+    }
+
     /// Crea el web view y carga la página sin pedir el micro todavía: así, cuando el
     /// usuario cambia a Globo, arrancar es solo un `getUserMedia`.
     private func load() {

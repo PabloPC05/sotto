@@ -63,6 +63,16 @@ final class KeyboardViewController: UIInputViewController {
         ui.showsGlobe = needsInputModeSwitchKey
     }
 
+    deinit {
+        // El teclado se libera en el hilo principal: aquí se sueltan el medidor, la captura
+        // y el reconocedor, que si no seguirían vivos con el micro abierto.
+        MainActor.assumeIsolated {
+            displayLink?.invalidate()
+            transcriber?.cancel()
+            capture?.tearDown()
+        }
+    }
+
     // MARK: - Interfaz
 
     private func addKeyboardView() {
@@ -351,7 +361,8 @@ final class KeyboardViewController: UIInputViewController {
 
     private func startDisplayLink() {
         stopDisplayLink()
-        let link = CADisplayLink(target: self, selector: #selector(tick))
+        let target = WeakDisplayLinkTarget(self)
+        let link = CADisplayLink(target: target, selector: #selector(WeakDisplayLinkTarget.tick))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 30)
         link.add(to: .main, forMode: .common)
         displayLink = link
@@ -362,7 +373,8 @@ final class KeyboardViewController: UIInputViewController {
         displayLink = nil
     }
 
-    @objc private func tick() {
+    /// Lo llama el proxy del `CADisplayLink`, en el hilo principal.
+    fileprivate func tick() {
         guard let audio else { return }
         ui.setLevel(audio.level)
         ui.setTime(milliseconds: audio.elapsedMs)
@@ -372,5 +384,20 @@ final class KeyboardViewController: UIInputViewController {
         let generator = UIImpactFeedbackGenerator(style: .light)
         generator.prepare()
         generator.impactOccurred()
+    }
+}
+
+/// `CADisplayLink` retiene a su target: este proxy débil evita que retenga el teclado, que es
+/// quien guarda el `CADisplayLink`.
+@MainActor
+private final class WeakDisplayLinkTarget: NSObject {
+    weak var target: KeyboardViewController?
+
+    init(_ target: KeyboardViewController) {
+        self.target = target
+    }
+
+    @objc func tick() {
+        target?.tick()
     }
 }
