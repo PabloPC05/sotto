@@ -143,9 +143,15 @@ final class Transcriber {
                 await analyzer.cancelAndFinishNow()
                 return
             }
+            // Si el audio ya va al ritmo del analizador no hay conversor; si no, tiene que
+            // salir: sin él el audio no se podría leer y el analizador se quedaría mudo.
+            guard self.prepareConverter(to: format) else {
+                await analyzer.cancelAndFinishNow()
+                self.fail("No he podido preparar el conversor de audio.")
+                return
+            }
             self.analyzer = analyzer
             self.analyzerFormat = format
-            self.converter = format == self.inputFormat ? nil : AVAudioConverter(from: self.inputFormat, to: format)
             self.reading = Task { [weak self] in
                 await self?.consume(module)
             }
@@ -211,6 +217,20 @@ final class Transcriber {
     }
 
     // MARK: - Audio y final
+
+    /// Prepara el conversor hacia el formato del analizador. Si el audio ya va a ese ritmo
+    /// sobra; devuelve `false` cuando los formatos difieren y `AVAudioConverter` no lo monta.
+    private func prepareConverter(to format: AVAudioFormat) -> Bool {
+        guard format != inputFormat else {
+            converter = nil
+            return true
+        }
+        guard let converter = AVAudioConverter(from: inputFormat, to: format) else {
+            return false
+        }
+        self.converter = converter
+        return true
+    }
 
     private func feed(_ data: Data) {
         let frames = data.count / MemoryLayout<Int16>.size
