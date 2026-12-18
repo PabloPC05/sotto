@@ -13,14 +13,17 @@ struct SetupView: View {
             List {
                 Section("Puesta en marcha") {
                     StepRow(
-                        done: setup.microphone,
+                        done: setup.microphonePermission == .granted,
                         title: "Micrófono",
-                        detail: setup.microphone
-                            ? "Concedido."
-                            : "Globo necesita el micrófono para dictar. Nada de lo que digas sale del iPhone.",
-                        actionTitle: setup.microphone ? nil : "Permitir"
+                        detail: microphoneDetail,
+                        actionTitle: microphoneActionTitle
                     ) {
-                        setup.requestMicrophone()
+                        // Con el permiso ya denegado, iOS ignora la petición sin avisar: solo queda Ajustes.
+                        if setup.microphonePermission == .denied {
+                            openSettings()
+                        } else {
+                            setup.requestMicrophone()
+                        }
                     }
 
                     ForEach(SetupModel.languages, id: \.self) { language in
@@ -73,6 +76,28 @@ struct SetupView: View {
             .task {
                 await setup.refresh()
             }
+        }
+    }
+
+    private var microphoneDetail: String {
+        switch setup.microphonePermission {
+        case .granted:
+            "Concedido."
+        case .denied:
+            "Denegado. Actívalo en Ajustes › Globo › Micrófono."
+        case .undetermined:
+            "Globo necesita el micrófono para dictar. Nada de lo que digas sale del iPhone."
+        }
+    }
+
+    private var microphoneActionTitle: String? {
+        switch setup.microphonePermission {
+        case .granted:
+            nil
+        case .denied:
+            "Abrir Ajustes"
+        case .undetermined:
+            "Permitir"
         }
     }
 
