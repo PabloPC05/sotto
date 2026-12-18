@@ -9,7 +9,8 @@ on:
       - "scripts/**"
       - ".github/workflows/ci.yml"
   pull_request:
-    branches: [main]
+    # Sin filtro de rama: las PRs de una revisión van contra su rama (`fix/**`), no contra
+    # `main`, y también hace falta que el núcleo y el teclado pasen antes de juntarlas.
     paths:
       - "core/**"
       - "ios/**"
