@@ -237,7 +237,12 @@ final class KeyboardViewController: UIInputViewController {
             }
             captureRate = rate
             self.audio = audio
-            startTranscriber(rate: rate)
+            // El analizador tarda en prepararse: con uno en marcha solo se rehace el conversor.
+            if let transcriber {
+                transcriber.updateSampleRate(rate)
+            } else {
+                startTranscriber(rate: rate)
+            }
         case .pcm(let data):
             handleAudio(data)
         case .stopped:
