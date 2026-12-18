@@ -32,7 +32,7 @@ final class Transcriber {
     /// Solo después de `finish()`.
     var onOutcome: ((Outcome) -> Void)?
 
-    private let inputFormat: AVAudioFormat
+    private var inputFormat: AVAudioFormat
     private let input: AsyncStream<AnalyzerInput>
     private let continuation: AsyncStream<AnalyzerInput>.Continuation
     private var analyzer: SpeechAnalyzer?
@@ -40,6 +40,7 @@ final class Transcriber {
     private var converter: AVAudioConverter?
     private var setup: Task<Void, Never>?
     private var reading: Task<Void, Never>?
+    private var deadline: Task<Void, Never>?
     private var pending: [Data] = []
     private var finals: [String] = []
     private var fedFrames: AVAudioFramePosition = 0
@@ -48,6 +49,10 @@ final class Transcriber {
     private var delivered = false
     private var cancelled = false
     private var failed = false
+
+    /// Lo que se espera al analizador para cerrar antes de entregar lo que hubiera: el teclado
+    /// no puede quedarse en «Transcribiendo…».
+    private static let finishTimeout: Duration = .seconds(5)
 
     init?(locale: Locale, sampleRate: Double) {
         guard let format = AVAudioFormat(
@@ -75,6 +80,31 @@ final class Transcriber {
         feed(data)
     }
 
+    /// Cambia el ritmo del audio que entra sin tocar el `SpeechAnalyzer`, que tarda en
+    /// prepararse: solo se rehace el conversor contra el formato que pide el analizador.
+    /// Si aún no hay formato del analizador, el nuevo ritmo se usará al arrancar.
+    func updateSampleRate(_ rate: Double) {
+        guard !cancelled, !finished, rate > 0, rate != inputFormat.sampleRate else { return }
+        guard let format = AVAudioFormat(
+            commonFormat: .pcmFormatInt16,
+            sampleRate: rate,
+            channels: 1,
+            interleaved: true
+        ) else {
+            return
+        }
+        inputFormat = format
+        if !started {
+            // Lo guardado está al ritmo viejo: con el formato nuevo se leería mal.
+            pending = []
+        }
+        guard let analyzerFormat else { return }
+        guard prepareConverter(to: analyzerFormat) else {
+            fail("No he podido preparar el conversor de audio.")
+            return
+        }
+    }
+
     /// Cierra el micro: los resultados finales llegarán a `onOutcome`. Si el analizador aún
     /// se está preparando no se cierra nada: la puesta en marcha vacía lo guardado y termina
     /// después, porque `yield` sobre un stream ya cerrado se perdería.
@@ -95,6 +125,7 @@ final class Transcriber {
         continuation.finish()
         setup?.cancel()
         reading?.cancel()
+        deadline?.cancel()
         pending = []
         if let analyzer {
             Task { await analyzer.cancelAndFinishNow() }
@@ -143,9 +174,15 @@ final class Transcriber {
                 await analyzer.cancelAndFinishNow()
                 return
             }
+            // Si el audio ya va al ritmo del analizador no hay conversor; si no, tiene que
+            // salir: sin él el audio no se podría leer y el analizador se quedaría mudo.
+            guard self.prepareConverter(to: format) else {
+                await analyzer.cancelAndFinishNow()
+                self.fail("No he podido preparar el conversor de audio.")
+                return
+            }
             self.analyzer = analyzer
             self.analyzerFormat = format
-            self.converter = format == self.inputFormat ? nil : AVAudioConverter(from: self.inputFormat, to: format)
             self.reading = Task { [weak self] in
                 await self?.consume(module)
             }
@@ -153,6 +190,13 @@ final class Transcriber {
                 try await analyzer.start(inputSequence: input)
             } catch {
                 self.fail("No he podido empezar a transcribir.")
+                return
+            }
+            // Puede haberse fallado mientras arrancaba: `fail` ya cerró el analizador.
+            guard !self.failed else { return }
+            // Se ha cerrado mientras arrancaba: no se vacía lo guardado ni se entrega nada.
+            guard !self.cancelled else {
+                await analyzer.cancelAndFinishNow()
                 return
             }
             self.started = true
@@ -189,7 +233,7 @@ final class Transcriber {
     }
 
     private func receive(_ text: String, isFinal: Bool) {
-        guard !cancelled, !failed else { return }
+        guard !cancelled, !failed, !delivered else { return }
         if isFinal {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
@@ -211,6 +255,20 @@ final class Transcriber {
     }
 
     // MARK: - Audio y final
+
+    /// Prepara el conversor hacia el formato del analizador. Si el audio ya va a ese ritmo
+    /// sobra; devuelve `false` cuando los formatos difieren y `AVAudioConverter` no lo monta.
+    private func prepareConverter(to format: AVAudioFormat) -> Bool {
+        guard format != inputFormat else {
+            converter = nil
+            return true
+        }
+        guard let converter = AVAudioConverter(from: inputFormat, to: format) else {
+            return false
+        }
+        self.converter = converter
+        return true
+    }
 
     private func feed(_ data: Data) {
         let frames = data.count / MemoryLayout<Int16>.size
@@ -243,15 +301,30 @@ final class Transcriber {
     }
 
     /// Cierra el stream (nada más entra) y pide al analizador que termine con lo que tiene.
+    /// Pasado `finishTimeout` se entrega lo ya entendido y se corta el resto, para que el
+    /// teclado no se quede colgado en «Transcribiendo…» si el analizador no cierra.
     private func finishNow() {
         continuation.finish()
         guard let analyzer else {
             deliver()
             return
         }
+        let reading = self.reading
+        deadline = Task { [weak self] in
+            try? await Task.sleep(for: Self.finishTimeout)
+            guard !Task.isCancelled else { return }
+            guard let self, !self.delivered, !self.cancelled, !self.failed else { return }
+            // Se suelta antes de entregar para que `deliver` no cancele esta misma tarea.
+            self.deadline = nil
+            // Primero lo entendido: cerrar el analizador despierta la lectura con un error
+            // y, ya entregado, no debe llegar al teclado.
+            self.deliver()
+            reading?.cancel()
+            await analyzer.cancelAndFinishNow()
+        }
         Task { [weak self] in
             try? await analyzer.finalizeAndFinishThroughEndOfInput()
-            if let reading = self?.reading {
+            if let reading {
                 await reading.value
             }
             self?.deliver()
@@ -261,6 +334,8 @@ final class Transcriber {
     private func deliver() {
         guard !cancelled, !failed, !delivered else { return }
         delivered = true
+        deadline?.cancel()
+        deadline = nil
         let text = Self.joined(finals)
         onOutcome?(text.isEmpty ? .empty : .text(text))
     }
@@ -288,10 +363,12 @@ final class Transcriber {
     }
 
     private func fail(_ message: String) {
-        guard !cancelled, !failed else { return }
+        // Ya entregado, un fallo de cierre no es del usuario: se calla.
+        guard !cancelled, !failed, !delivered else { return }
         failed = true
         setup?.cancel()
         reading?.cancel()
+        deadline?.cancel()
         if let analyzer {
             Task { await analyzer.cancelAndFinishNow() }
         }
