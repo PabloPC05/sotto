@@ -7,6 +7,12 @@ const BLOCK_MS: u32 = 20;
 const VOICE_MARGIN_DB: f32 = 12.0;
 /// Ningún bloque por debajo de esto es voz, aunque el ruido estimado sea mínimo.
 const MIN_THRESHOLD_DB: f32 = -50.0;
+/// Tope del suelo de ruido que se siembra el primer bloque. Quien empieza a hablar nada
+/// más abrir el teclado mide voz en ese bloque, y tomarla por sala dejaría el umbral
+/// 12 dB por encima de su propia voz, así que no se oiría hasta el primer silencio. Con
+/// el tope, el umbral arranca en -23 dBFS y la voz cae por encima; un ruido de sala real
+/// no llega ahí, y si llegara, el mínimo baja solo en cuanto el ruido flojea un bloque.
+const MAX_INITIAL_NOISE_DB: f32 = -35.0;
 /// Suelo del dBFS: el silencio digital no tiene logaritmo.
 const FLOOR_DB: f32 = -100.0;
 /// Bloques seguidos de voz que hacen falta para dar algo por oído.
@@ -120,10 +126,11 @@ impl GloboAudio {
 
         // El mínimo sigue al ruido de fondo en todos los bloques: baja de golpe a lo más
         // silencioso y sube despacio. El primero hace de sala en reposo, para que un ruido
-        // constante no se tome por voz desde el principio.
+        // constante no se tome por voz desde el principio, pero acotado: si lo primero que
+        // se mide es la voz, el suelo no puede quedar por encima de ella.
         self.noise_db = if !self.floor_ready {
             self.floor_ready = true;
-            db
+            db.min(MAX_INITIAL_NOISE_DB)
         } else if db < self.noise_db {
             db
         } else {
@@ -433,9 +440,54 @@ mod tests {
     }
 
     #[test]
-    fn speech_in_the_very_first_block_is_heard_after_a_gap() {
-        // La primera palabra cae en el primer bloque y hace de suelo; el hueco entre
-        // palabras lo baja al ruido de la sala y la voz vuelve a verse.
+    fn speech_from_the_very_first_block_is_heard_after_three_blocks() {
+        // Se empieza a hablar nada más abrir el teclado: no hay bloque de sala, la señal
+        // es fuerte desde t=0 y el suelo no puede sembrarse con la propia voz.
+        let mut audio = GloboAudio::new(config(0, 0, 0));
+        let voice = tone(60, 8000.0);
+        assert_eq!(audio.push(&voice[..640]), CONTINUE);
+        assert!(!audio.heard_speech(), "dos bloques no bastan");
+        assert_eq!(audio.push(&voice[640..]), CONTINUE);
+        assert!(audio.heard_speech(), "tres bloques ya son voz");
+        assert_eq!(audio.elapsed_ms(), 60);
+    }
+
+    #[test]
+    fn steady_background_noise_from_the_first_block_is_not_speech() {
+        // Ruido constante desde el primer bloque, flojo y moderado: el tope del suelo no
+        // lo convierte en voz y el corte por «no se oyó nada» sigue llegando a su hora.
+        for amplitude in [100_i16, 300, 800] {
+            let mut audio = GloboAudio::new(config(0, 0, 400));
+            assert_eq!(
+                audio.push(&noise(390, amplitude, 51)),
+                CONTINUE,
+                "amplitud {amplitude}"
+            );
+            assert!(!audio.heard_speech(), "amplitud {amplitude}");
+            assert_eq!(
+                audio.push(&noise(20, amplitude, 52)),
+                STOP_NO_SPEECH,
+                "amplitud {amplitude}"
+            );
+            assert!(!audio.heard_speech(), "amplitud {amplitude}");
+        }
+    }
+
+    #[test]
+    fn speech_over_constant_noise_from_the_first_block_is_heard() {
+        // La misma sala constante, ahora con voz encima: el suelo medido deja pasar la voz.
+        for amplitude in [100_i16, 300, 800] {
+            let mut audio = GloboAudio::new(config(0, 0, 0));
+            assert_eq!(audio.push(&noise(500, amplitude, 61)), CONTINUE);
+            assert_eq!(audio.push(&tone(200, 8000.0)), CONTINUE);
+            assert!(audio.heard_speech(), "amplitud {amplitude}");
+        }
+    }
+
+    #[test]
+    fn speech_in_the_very_first_block_is_heard_at_once() {
+        // La primera palabra cae en el primer bloque, con el ruido de sala debajo; el tope
+        // del suelo la deja oír sin esperar al hueco entre palabras.
         let mut audio = GloboAudio::new(config(0, 0, 0));
         let mut heard_at = None;
         for chunk in speech(2000, 6000.0, 300, 41).chunks(320) {
@@ -445,8 +497,8 @@ mod tests {
             }
         }
         assert!(
-            matches!(heard_at, Some(ms) if (250..=500).contains(&ms)),
-            "el primer bloque hace de suelo y el hueco la revela: {heard_at:?} ms"
+            matches!(heard_at, Some(ms) if (20..=100).contains(&ms)),
+            "el primer bloque ya no se queda con la voz: {heard_at:?} ms"
         );
     }
 
