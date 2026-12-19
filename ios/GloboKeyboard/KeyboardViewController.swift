@@ -37,9 +37,8 @@ final class KeyboardViewController: UIInputViewController {
         super.viewDidLoad()
         addKeyboardView()
         machine = GloboMachine(autoStart: preferences.autoStart, returnAfterInsert: preferences.returnAfterInsert)
-        let capture = WebCapture(host: view)
-        capture.onEvent = { [weak self] event in self?.handleCapture(event) }
-        self.capture = capture
+        // El web view no se paga aquí: se crea con `ensureCapture()`, y solo con Acceso
+        // completo y margen de memoria.
         // Girar cambia la clase de tamaño y con ella el alto que pide el teclado.
         registerForTraitChanges([UITraitVerticalSizeClass.self]) { (self: Self, _) in
             self.updateHeight()
@@ -58,6 +57,8 @@ final class KeyboardViewController: UIInputViewController {
         preferences = loaded
         ui.showsGlobe = needsInputModeSwitchKey
         refresh()
+        // Precalentar: con la página cargada, arrancar es solo un `getUserMedia`.
+        ensureCapture()
         send(.appear)
     }
 
@@ -188,6 +189,18 @@ final class KeyboardViewController: UIInputViewController {
 
     // MARK: - Captura
 
+    /// El web view oculto se crea cuando hace falta y se puede: sin Acceso completo no hay
+    /// `getUserMedia` que valga, y sin margen de memoria iOS mata la extensión por Jetsam.
+    @discardableResult
+    private func ensureCapture() -> WebCapture? {
+        if let capture { return capture }
+        guard hasFullAccess, MemoryGuard.canStart(webViewLoaded: false) else { return nil }
+        let capture = WebCapture(host: view)
+        capture.onEvent = { [weak self] event in self?.handleCapture(event) }
+        self.capture = capture
+        return capture
+    }
+
     private func startCapture() {
         message = ""
         offersOpenApp = false
@@ -208,6 +221,9 @@ final class KeyboardViewController: UIInputViewController {
             failed("Abre Sotto y permite el micrófono para dictar.", opensApp: true)
             return
         }
+        // Antes de mirar la memoria y de pedir el micro: si el web view no estaba creado,
+        // aquí se crea, y el margen que se pide es el que cuesta pagarlo entero.
+        ensureCapture()
         // Antes de levantar el analizador (y de que la página pida el micro): sin margen,
         // iOS mata la extensión por Jetsam y el teclado desaparece a mitad del dictado.
         guard MemoryGuard.canStart(webViewLoaded: capture?.isLoaded ?? false) else {
