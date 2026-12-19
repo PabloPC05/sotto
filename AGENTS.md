@@ -1,11 +1,16 @@
 # AGENTS.md
 
-Globo: teclado de dictado ligero para iPhone. Al cambiar a él con 🌐 empieza a grabar.
+Sotto (antes Globo): teclado de dictado ligero para iPhone. Al cambiar a él con 🌐 empieza a grabar.
 La especificación completa, que manda, está en `docs/SPEC.md`; el contrato entre Rust y
 Swift, en `core/include/globo.h`.
 
 ## Reglas
 
+- La marca visible es **Sotto**: `CFBundleDisplayName`, `PRODUCT_NAME`, textos de la
+  interfaz, icono, README y docs. Todo lo demás (bundle ids, App Group, esquema `globo`,
+  targets y esquema de XcodeGen, `GloboCore`, `globo.h`, tipos `Globo*`) sigue llamándose
+  Globo a propósito: cambiarlo rompe el App Group, la firma o la ficha de App Store
+  Connect. Lo que hay que tocar a mano fuera del repo está en `docs/BRANDING.md`.
 - Ligero ante todo: sin dependencias nuevas (ni crates ni paquetes de Swift) salvo que
   `docs/SPEC.md` lo diga. Nada de red ni analítica.
 - `core/include/globo.h` es la fuente de verdad. Si hay que cambiar una firma, cambia la

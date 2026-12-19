@@ -1,6 +1,6 @@
-# Globo
+# Sotto
 
-Teclado de dictado para iPhone, ligero y en local. **Cambias a Globo con el botón 🌐 y ya
+Teclado de dictado para iPhone, ligero y en local. **Cambias a Sotto con el botón 🌐 y ya
 está grabando**: hablas, pulsas ✓, el texto aparece donde estaba el cursor y vuelves solo
 a tu teclado de siempre. Sin tocar «Dictar».
 
@@ -31,7 +31,11 @@ echo 'DEVELOPMENT_TEAM = TU_EQUIPO' > ios/Local.xcconfig
 cd ios && xcodegen generate && open Globo.xcodeproj
 ```
 
-Después, en el iPhone: abre Globo y sigue los pasos (micrófono, idioma, añadir el teclado
+El proyecto se llama `Globo.xcodeproj` y los identificadores internos siguen siendo los de
+Globo; lo que se ve (icono, nombre en la app, en Ajustes y en el teclado) es Sotto. Ver
+[`docs/BRANDING.md`](docs/BRANDING.md).
+
+Después, en el iPhone: abre Sotto y sigue los pasos (micrófono, idioma, añadir el teclado
 y permitir el acceso completo).
 
 No hay que compilar a mano para saber si compila: la CI (`.github/workflows/ci.yml`) hace

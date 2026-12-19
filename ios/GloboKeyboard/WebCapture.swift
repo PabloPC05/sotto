@@ -42,7 +42,7 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
     }
 
     /// Crea el web view y carga la página sin pedir el micro todavía: así, cuando el
-    /// usuario cambia a Globo, arrancar es solo un `getUserMedia`.
+    /// usuario cambia a Sotto, arrancar es solo un `getUserMedia`.
     private func load() {
         let configuration = WKWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true

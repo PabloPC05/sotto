@@ -25,7 +25,7 @@ final class Transcriber {
         case empty
     }
 
-    /// Un fallo del dictado y si se arregla en la app Globo (descargar el idioma, el micro).
+    /// Un fallo del dictado y si se arregla en la app Sotto (descargar el idioma, el micro).
     struct Failure {
         let message: String
         var fixableInApp = false
@@ -158,7 +158,7 @@ final class Transcriber {
             case .installed:
                 break
             case .downloadable:
-                self.fail("Abre Globo para descargar el idioma.", fixableInApp: true)
+                self.fail("Abre Sotto para descargar el idioma.", fixableInApp: true)
                 return
             case .unsupported:
                 self.fail("Apple no reconoce este idioma en este iPhone.")

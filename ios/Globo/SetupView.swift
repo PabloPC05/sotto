@@ -68,12 +68,12 @@ struct SetupView: View {
                 }
 
                 Section("Prueba") {
-                    TextField("Escribe aquí y cambia al teclado Globo", text: $testText, axis: .vertical)
+                    TextField("Escribe aquí y cambia al teclado Sotto", text: $testText, axis: .vertical)
                         .lineLimit(3...6)
                         .textFieldStyle(.roundedBorder)
                 }
             }
-            .navigationTitle("Globo")
+            .navigationTitle("Sotto")
             .task {
                 await setup.refresh()
             }
@@ -90,9 +90,9 @@ struct SetupView: View {
         case .granted:
             return "Concedido."
         case .denied:
-            return "Denegado. Actívalo en Ajustes › Globo › Micrófono."
+            return "Denegado. Actívalo en Ajustes › Sotto › Micrófono."
         case .undetermined:
-            return "Globo necesita el micrófono para dictar. Nada de lo que digas sale del iPhone."
+            return "Sotto necesita el micrófono para dictar. Nada de lo que digas sale del iPhone."
         }
     }
 
@@ -109,8 +109,8 @@ struct SetupView: View {
 
     private var keyboardDetail: String {
         setup.keyboardEnabled
-            ? "Ya está añadido. Recuerda activar «Permitir acceso completo» en Ajustes › General › Teclado › Teclados › Globo."
-            : "Ajustes › General › Teclado › Teclados › Añadir teclado › Globo, y activa «Permitir acceso completo»."
+            ? "Ya está añadido. Recuerda activar «Permitir acceso completo» en Ajustes › General › Teclado › Teclados › Sotto."
+            : "Ajustes › General › Teclado › Teclados › Añadir teclado › Sotto, y activa «Permitir acceso completo»."
     }
 
     private func openSettings() {

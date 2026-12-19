@@ -1,8 +1,8 @@
-# Especificación de Globo
+# Especificación de Sotto
 
-Globo es un teclado de dictado para iPhone, ligero, inspirado en el teclado de
+Sotto es un teclado de dictado para iPhone, ligero, inspirado en el teclado de
 [hex](https://github.com/anomalyco/hex) (MIT). La diferencia que justifica el proyecto:
-**al cambiar a Globo con el botón del globo, empieza a grabar al instante**, sin pulsar
+**al cambiar a Sotto con el botón del globo, empieza a grabar al instante**, sin pulsar
 «Dictar». Se termina con ✓, el texto se escribe donde está el cursor y el iPhone vuelve
 solo al teclado de antes.
 
@@ -14,21 +14,21 @@ que abrió otro teclado), además de esperar 0,8 s. Ver `ios/docs/keyboard.md`, 
 
 ## Flujo
 
-1. Estás escribiendo con el teclado de Apple. Pulsas 🌐 y sale Globo.
-2. Globo pide el micro nada más aparecer. Mientras no llega audio enseña «Abriendo
+1. Estás escribiendo con el teclado de Apple. Pulsas 🌐 y sale Sotto.
+2. Sotto pide el micro nada más aparecer. Mientras no llega audio enseña «Abriendo
    micro…»; con el primer búfer real pasa a «Escuchando», con un toque háptico, el
    medidor de nivel y el tiempo. Lo que va entendiendo se ve en una línea, en gris.
-3. Pulsas ✓ (o, si está activado, Globo corta solo tras un silencio). Cierra el micro,
+3. Pulsas ✓ (o, si está activado, Sotto corta solo tras un silencio). Cierra el micro,
    termina la transcripción, la formatea según lo que hay antes y después del cursor
    y la inserta.
 4. Vuelve al teclado anterior (`advanceToNextInputMode()`), salvo que se desactive.
 5. ✕ en cualquier momento tira lo grabado y también vuelve al teclado anterior.
-6. Si sales de Globo mientras graba (pulsando 🌐 otra vez o cerrando el teclado), se
+6. Si sales de Sotto mientras graba (pulsando 🌐 otra vez o cerrando el teclado), se
    descarta todo; no se puede insertar texto en un teclado que ya no está.
 
-Como vuelve solo al teclado anterior, Globo casi nunca se queda como teclado actual, y
+Como vuelve solo al teclado anterior, Sotto casi nunca se queda como teclado actual, y
 «empezar al aparecer» equivale a «empezar al cambiar a él». Si un campo se abre con
-Globo ya elegido, también empieza a grabar; es lo esperado.
+Sotto ya elegido, también empieza a grabar; es lo esperado.
 
 ## Arquitectura
 
@@ -153,7 +153,7 @@ del sistema (claro y oscuro), textos en español.
 - Arriba: una línea con lo que va entendiendo (texto provisional en gris, se corta por
   la izquierda si no cabe) o el mensaje de estado («Abriendo micro…», «Escuchando»,
   «Transcribiendo…», «No te he oído», el error). A su derecha, cuando toca, una pastilla
-  «Deshacer» (ver abajo) o «Abrir Globo» (ver «Abrir Globo»).
+  «Deshacer» (ver abajo) o «Abrir Sotto» (ver «Abrir Sotto»).
 - Centro: medidor de nivel (unas barras o un círculo que late con `globo_audio_level`,
   a 30 fps como mucho con `CADisplayLink`) y el tiempo `0:07`.
 - Abajo: ✕ (cancelar), ✓ grande (terminar e insertar), ⌫ (borrar, se repite si se
@@ -191,7 +191,7 @@ esencial:
   web view y tratarlo como CAPTURE_FAILED si estaba grabando.
 - Hace falta Acceso completo (`RequestsOpenAccess = true`; comprobar `hasFullAccess`) y
   el permiso de micrófono concedido desde la app contenedora. Sin cualquiera de los dos,
-  CAPTURE_FAILED con un mensaje que diga qué falta y que se arregla en la app Globo.
+  CAPTURE_FAILED con un mensaje que diga qué falta y que se arregla en la app Sotto.
 
 Cada búfer PCM: a `globo_audio_push` (si devuelve un corte, evento AUTO_STOP) y al
 reconocedor.
@@ -224,7 +224,7 @@ dispositivo. Referencia de uso en hex: `ios/HEXKeyboard/AppleLiveTranscriber.swi
   hace `textDocumentProxy.insertText`.
 - En DISCARD: cancelar la tarea del analizador y tirar lo acumulado.
 - Si el modelo del idioma no está instalado (`AssetInventory.status`), CAPTURE_FAILED
-  con «Abre Globo para descargar el español» (la descarga se hace en la app).
+  con «Abre Sotto para descargar el español» (la descarga se hace en la app).
 - Nada de audio a disco ni a la red.
 
 ### Memoria
@@ -239,14 +239,14 @@ Swift por el bridging header `GloboKeyboard/Bridging.h` porque no entra con `imp
 - 24 MB si el web view ya está cargado: su proceso ya está pagado y solo falta el analizador.
 
 Sin margen no se pide el micro ni se levanta el analizador: ERROR con «Poca memoria libre
-para dictar. Abre Globo y prueba otra vez.» y la acción de abrir Globo. Si el sistema no da
+para dictar. Abre Sotto y prueba otra vez.» y la acción de abrir Sotto. Si el sistema no da
 el dato (0), se deja pasar: mejor intentarlo que negar el dictado.
 
-### Abrir Globo
+### Abrir Sotto
 
 La app registra el esquema `globo` (`CFBundleURLTypes` en `ios/Globo/Info.plist`). Cuando el
 fallo del teclado se arregla en la app —micrófono, idioma sin descargar, memoria— y hay
-Acceso completo, la línea de estado enseña «Abrir Globo» y abre `globo://`. Una extensión
+Acceso completo, la línea de estado enseña «Abrir Sotto» y abre `globo://`. Una extensión
 no tiene abridor de URLs: `extensionContext.open` no hace nada; se llama a
 `openURL:options:completionHandler:` por el runtime, desde la `UIApplication` del final de
 la cadena de `UIResponder`, como hex (`ios/HEXKeyboard/ContainingAppOpener.swift`, MIT).
@@ -257,7 +257,7 @@ El último dictado insertado se guarda con su texto. Mientras el teclado siga ab
 campo lo tenga justo detrás del cursor (`documentContextBeforeInput`), la línea de estado
 enseña «Deshacer» y lo borra exactamente: `deleteBackward()` una vez por carácter. Si el
 campo no lo enseña, si ya no está ahí o si se cambió de teclado, no hay deshacer: nunca se
-borra algo que no haya puesto Globo.
+borra algo que no haya puesto Sotto.
 
 ## App contenedora (`ios/Globo/`)
 
@@ -267,7 +267,7 @@ SwiftUI, una sola pantalla con lista:
   1. Permitir el micrófono (`AVAudioApplication.requestRecordPermission`).
   2. Descargar el idioma (`AssetInventory.assetInstallationRequest(supporting:)` →
      `downloadAndInstall()`, con progreso), para el idioma elegido.
-  3. Añadir el teclado: Ajustes › General › Teclado › Teclados › Añadir › Globo, y
+  3. Añadir el teclado: Ajustes › General › Teclado › Teclados › Añadir › Sotto, y
      activar «Permitir acceso completo». Botón que abre `UIApplication.openSettingsURLString`.
 - **Ajustes** (en el App Group, ver abajo): idioma, volver al teclado anterior, cortar
   solo tras un silencio (No / 1,5 s / 2,5 s), puntuación hablada, empezar a grabar al
@@ -287,7 +287,7 @@ cada `viewWillAppear` (con Acceso completo puede leer el App Group).
 | `returnAfterInsert` | Bool | true |
 | `silenceStopMs` | Int | 0 (no corta solo) |
 | `spokenPunctuation` | Bool | true |
-| `vocabulary` | String | `Quod`, `Catala`, `Badulaque`, `CiTIUS`, `OSIX` y `Globo`, uno por línea (ver «Términos propios»; todavía sin pantalla en la app) |
+| `vocabulary` | String | `Quod`, `Catala`, `Badulaque`, `CiTIUS`, `OSIX` y `Sotto`, uno por línea (ver «Términos propios»; todavía sin pantalla en la app) |
 
 Además, `microphoneAllowed` (Bool), que no es un ajuste: la app lo pone a true al conceder
 el micrófono. Dentro de un teclado, `recordPermission` devuelve lo que el proceso leyó al
@@ -298,6 +298,10 @@ teclado acepta cualquiera de los dos (como hace hex).
 nada, corta; con TRANSCRIPT_EMPTY la app dice «No te he oído»).
 
 ## Identificadores y firma
+
+La marca visible es **Sotto**; los identificadores internos siguen llamándose Globo a
+propósito. Qué se ve, qué no y qué se cambia fuera del repo (App Store Connect, TestFlight,
+el equipo prestado): `docs/BRANDING.md`.
 
 - App: `com.ppardocotos.globo.beta`; teclado: `com.ppardocotos.globo.beta.keyboard`; App
   Group: `group.com.ppardocotos.globo.beta`. El `.beta` es porque viven en un equipo de
