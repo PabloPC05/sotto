@@ -11,6 +11,8 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
         case started(sampleRate: Double)
         /// PCM16 mono, tal cual lo manda la página.
         case pcm(Data)
+        /// La página ya está cargada: el web view y su proceso de WebKit están pagados.
+        case loaded
         case stopped
         case failed(String)
         case processTerminated
@@ -128,6 +130,7 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         loaded = true
+        onEvent?(.loaded)
         guard startWhenLoaded else { return }
         begin(generation)
     }
@@ -254,7 +257,9 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
             length = 0;
             let i = 0;
             for (; i + 2 < total; i += 3) {
-              const value = (pending[i] + pending[i + 1] + pending[i + 2]) / 3;
+              // El promedio se acota antes de escalarlo: con eco o supresión de ruido en
+              // marcha la página puede dar picos por encima de 1.0, y el Int16 daría la vuelta.
+              const value = Math.max(-1, Math.min(1, (pending[i] + pending[i + 1] + pending[i + 2]) / 3));
               pcm[length++] = value < 0 ? value * 0x8000 : value * 0x7fff;
             }
             pending.copyWithin(0, i, total);

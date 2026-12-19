@@ -10,6 +10,8 @@ final class KeyboardViewController: UIInputViewController {
     private var audio: GloboAudio?
     private var transcriber: Transcriber?
     private var capture: WebCapture?
+    /// Lo que tarda el dictado, para leerlo en una línea por dictado al terminar.
+    private var perf = KeyboardPerf.Timeline()
     private var preferences = GloboPreferences.standard
     private var displayLink: CADisplayLink?
     private var heightConstraint: NSLayoutConstraint?
@@ -48,6 +50,8 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        // Antes de crear el web view: los milisegundos del dictado cuentan desde aquí.
+        perf.record(.appear)
         let loaded = GloboPreferences.load()
         let current = state
         // Ajustes nuevos solo en reposo: a mitad de un dictado manda la máquina que empezó.
@@ -202,6 +206,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func startCapture() {
+        perf.record(.startRequested)
         message = ""
         offersOpenApp = false
         liveLine = .empty
@@ -242,10 +247,13 @@ final class KeyboardViewController: UIInputViewController {
         // Antes de pedir el micro: al abrirlo, WebKit corta la música que esté sonando y
         // esto apunta que había para pedirle que vuelva al terminar.
         InterruptedAudio.captureStarted()
-        capture?.start()
+        // Voz procesada o no, según el ajuste: con auriculares Bluetooth, encendida puede
+        // llevar el micro al perfil de voz y añadir latencia.
+        capture?.start(voiceProcessing: preferences.voiceProcessing)
     }
 
     private func stopCapture() {
+        perf.record(.finishRequested)
         capture?.stop()
         stopDisplayLink()
         transcriber?.finish()
@@ -264,11 +272,17 @@ final class KeyboardViewController: UIInputViewController {
         captureStarted = false
         ui.setLevel(0)
         ui.setTime(milliseconds: 0)
+        perf.finish(.discarded)
     }
 
     private func handleCapture(_ event: WebCapture.Event) {
         switch event {
+        case .loaded:
+            // La página cargó: a partir de aquí arrancar es solo un `getUserMedia`.
+            perf.record(.webViewLoaded)
         case .started(let rate):
+            // El micro ya está abierto, que es lo que de verdad cuesta arrancar.
+            perf.record(.captureStarted)
             guard state == .starting || state == .recording, rate != captureRate else { return }
             // El AudioContext no ha dado los 16 kHz: el medidor y el reconocedor van con el
             // ritmo real, aunque se pierda lo poco que ya se hubiera transcrito.
@@ -309,6 +323,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func handleAudio(_ data: Data) {
         guard state == .starting || state == .recording else { return }
+        perf.record(.firstBuffer)
         if audio == nil, let audio = makeAudio(rate: captureRate) {
             self.audio = audio
         }
@@ -361,6 +376,10 @@ final class KeyboardViewController: UIInputViewController {
         }
         transcriber.onLive = { [weak self, weak transcriber] line in
             guard let self, let transcriber, self.transcriber === transcriber else { return }
+            // La primera línea, provisional o final: lo que tarda en verse algo en pantalla.
+            if !line.isEmpty {
+                self.perf.record(.firstVolatile)
+            }
             self.liveLine = line
             self.refresh()
         }
@@ -385,6 +404,8 @@ final class KeyboardViewController: UIInputViewController {
             message = "No te he oído"
             offersOpenApp = false
             send(.transcriptEmpty)
+            // Sin texto que insertar: el dictado acaba aquí.
+            perf.finish(.empty)
         }
     }
 
@@ -415,9 +436,14 @@ final class KeyboardViewController: UIInputViewController {
             spokenPunctuation: preferences.spokenPunctuation,
             vocabulary: preferences.vocabulary
         )
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty else {
+            // El formato lo dejó en nada: tampoco hay nada que insertar.
+            perf.finish(.empty)
+            return
+        }
         textDocumentProxy.insertText(text)
         lastInsertion = text
+        perf.finish(.inserted)
     }
 
     /// ¿Sigue el último dictado justo detrás del cursor? Si el campo no deja mirar, no.
@@ -481,7 +507,7 @@ final class KeyboardViewController: UIInputViewController {
         ui.setLevel(0)
         ui.setTime(milliseconds: 0)
         capture?.stop()
-        capture?.start()
+        capture?.start(voiceProcessing: preferences.voiceProcessing)
         refresh()
     }
 

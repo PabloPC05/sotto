@@ -99,6 +99,12 @@ Salida: lo que se inserta. Reglas, en este orden:
    - Tras convertir: sin espacio antes de `, . ; : ? ! … ) »` ni después de `( ¿ ¡ «`, un
      espacio después de `, ; :` y de los finales de frase si sigue texto, y mayúscula
      tras `. ? ! …` y tras un salto de línea.
+   - Dentro de una URL, un dominio, un correo o una versión no se separa ni se pone
+     mayúscula: `ppardocotos.com`, `github.com/PabloPC05`, `info@gara.bio`,
+     `https://pablo.dev`, `v4.1` se quedan como están. Vale como enlace el pegote que
+     lleve `@` o `/`, o cuya última etiqueta sea una extensión conocida (`TLDS` en
+     `format.rs`; se dejan fuera las que también son palabras corrientes —«no», «se»,
+     «so», «it»…— para no dejar una frase sin su punto; «es» y «de» se quedan).
 3. Mayúscula inicial si el cursor está al principio de una frase: `context_before`
    vacío, o que acaba (ignorando espacios) en `. ? ! …` o en salto de línea. No se pone
    minúscula en mitad de frase (estropearía nombres propios).
@@ -108,10 +114,14 @@ Salida: lo que se inserta. Reglas, en este orden:
 6. Si después de todo queda vacío o solo signos sin letras ni números, devolver "".
 7. Términos propios (`vocabulary`), lo último: una línea por término, `como_se_oye=cómo se
    escribe` (`cuod=Quod`) o solo la palabra escrita bien (`CiTIUS`), que únicamente arregla
-   las mayúsculas. Se mira sin distinguir mayúsculas y solo a la palabra entera: `quod`
-   pasa a «Quod» y «quodlibet» no se toca. Vacío, NULL, líneas en blanco o sin nada a la
-   derecha no hacen nada, y si dos líneas nombran el mismo término manda la primera. Los
-   términos por defecto están en la tabla de ajustes compartidos.
+   las mayúsculas. El término puede tener varias palabras (`t3 code=T3 Code`, `dev
+   machine=dev-machine`): se buscan enteras, una detrás de otra, y lo que las separa en la
+   lista —un hueco o un signo— tiene que cuadrar con lo que las separa en el texto, con
+   cualquier racha de espacios para el hueco. Gana el término con más palabras y, a
+   igualdad, la primera línea. Se mira sin distinguir mayúsculas: `quod` pasa a «Quod» y
+   «quodlibet» no se toca. Vacío, NULL, líneas en blanco o sin nada a la derecha no hacen
+   nada, y si dos líneas nombran el mismo término manda la primera. Los términos por
+   defecto están en la tabla de ajustes compartidos.
 
 Pruebas de tabla para cada regla y cada salvaguarda, en los dos idiomas, con cadenas
 con tildes, ñ, emoji y saltos de línea.
@@ -176,18 +186,28 @@ esencial:
   URL(string: "https://globo.local/"))` para que sea contexto seguro.
 - `WKUIDelegate.webView(_:requestMediaCapturePermissionFor:initiatedByFrame:type:decisionHandler:)`
   concede solo `.microphone`.
-- La página: `getUserMedia({audio: {channelCount: 1, echoCancellation: true,
-  noiseSuppression: true, autoGainControl: false}})` (el porqué, en «Música sonando»),
-  `AudioContext({sampleRate: 16000})`,
+- La página: `getUserMedia({audio: {channelCount: 1, echoCancellation: <ajuste>,
+  noiseSuppression: <ajuste>, autoGainControl: false}})`, con el ajuste
+  `voiceProcessing` en los dos primeros (el porqué y la nota de Bluetooth, en «Música
+  sonando»), `AudioContext({sampleRate: 16000})`,
   `ScriptProcessor` de 2048 muestras (con 1024, a 48 kHz tocaba base64 y `postMessage`
   cada 21 ms), Float32 → Int16, base64, y `postMessage` por un
-  `WKScriptMessageHandler` (`{type: "started"}`, `{type: "pcm", data}`,
+  `WKScriptMessageHandler` (`{type: "started", rate}`, `{type: "pcm", data}`,
   `{type: "error", message}`, `{type: "stopped"}`). Al parar, `track.stop()` en todas
   las pistas para que se apague el punto naranja.
-- Para que arranque rápido: crear el web view y cargar la página en `viewDidLoad`, sin
-  pedir el micro; en `viewWillAppear` mandar el evento APPEAR y, si la máquina pide
-  START_CAPTURE, llamar a `start()` (si la página aún no ha cargado, arrancar al
-  terminar de cargar).
+- Si el `AudioContext` no da 16 kHz y da 48 —WebKit no siempre deja elegir—, la página
+  baja 3:1: promedio de cada tres muestras, y las 0–2 que sobran pasan al bloque
+  siguiente (sin eso, cada bloque perdería la fase). El promedio se acota a [-1, 1] antes
+  de escalarlo a Int16: con cancelación de eco o supresión de ruido encendidas pueden
+  llegar picos por encima de 1.0 y el entero daría la vuelta. El ritmo real sube con
+  `started` y el teclado ajusta medidor y reconocedor a él.
+- Para que arranque rápido sin pagarlo cuando no se dicta, el web view se crea perezoso,
+  con `ensureCapture()`, y solo con Acceso completo y margen de memoria: al precalentar
+  en `viewWillAppear` o al llegar START_CAPTURE, nunca en `viewDidLoad`. Se carga la
+  página al crearlo, sin pedir el micro todavía; en `viewWillAppear` se manda APPEAR y, si
+  la máquina pide START_CAPTURE, `start(voiceProcessing:)` (si la página aún no ha
+  cargado, arranca al terminar de cargar). El evento `loaded` del `WebCapture` avisa de
+  que la página ya está.
 - Si el proceso de WebKit muere (`webViewWebContentProcessDidTerminate`), recrear el
   web view y tratarlo como CAPTURE_FAILED si estaba grabando.
 - Hace falta Acceso completo (`RequestsOpenAccess = true`; comprobar `hasFullAccess`) y
@@ -211,12 +231,15 @@ y al empezar a dictar con música puesta la música se corta.
 
 Lo que sí se hace:
 
-- Pedir la voz procesada del sistema (`echoCancellation: true`, `noiseSuppression: true`):
-  la música que se cuele por el micro llega muy por debajo de la voz, así que el VAD del
-  núcleo —umbral adaptativo sobre el ruido de fondo, con mínimo de -50 dBFS— y
-  `SpeechAnalyzer` ven voz, no canción. `autoGainControl` se queda apagado: solo cambiaría
-  el nivel, y con él el medidor (`globo_audio_level`) y el umbral adaptativo dejarían de
-  decir nada. Los tres son pistas, no exigencias: lo que WebKit no soporte, lo ignora.
+- Pedir la voz procesada del sistema (`echoCancellation`, `noiseSuppression`), que es lo
+  que lleva el ajuste `voiceProcessing` —encendido por defecto—: la música que se cuele
+  por el micro llega muy por debajo de la voz, así que el VAD del núcleo —umbral
+  adaptativo sobre el ruido de fondo, con mínimo de -50 dBFS— y `SpeechAnalyzer` ven voz,
+  no canción. Apagado, el reconocedor oye lo que hay. Con auriculares Bluetooth, encendido
+  puede llevar el micro al perfil de voz del auricular (HFP) y añadir latencia: por eso se
+  puede apagar. `autoGainControl` se queda siempre apagado: solo cambiaría el nivel, y con
+  él el medidor (`globo_audio_level`) y el umbral adaptativo dejarían de decir nada. Los
+  tres son pistas, no exigencias: lo que WebKit no soporte, lo ignora.
 - Avisar al terminar con la sesión del propio teclado (`InterruptedAudio`): al abrir el
   micro se apunta `AVAudioSession.isOtherAudioPlaying`; si sonaba algo, 0,5 s después de
   cerrarlo —cuando WebKit ya soltó su sesión, y solo si ya no suena nada— se activa la
@@ -277,6 +300,27 @@ Sin margen no se pide el micro ni se levanta el analizador: ERROR con «Poca mem
 para dictar. Abre Sotto y prueba otra vez.» y la acción de abrir Sotto. Si el sistema no da
 el dato (0), se deja pasar: mejor intentarlo que negar el dictado.
 
+### Instrumentación
+
+`KeyboardPerf` (`ios/GloboKeyboard/KeyboardPerf.swift`) apunta lo que tarda cada dictado,
+para compararlo con el `CaptureTimeline` de hex en un iPhone de verdad: `os.Logger`
+(subsistema `com.ppardocotos.globo.keyboard`, categoría `perf`) y `OSSignposter`, nada en
+disco ni que retener —los pasos son siete `TimeInterval`—. Con Instruments o Console
+cerrados cuesta lo que una línea de log que nadie mira.
+
+Cuenta desde `appear` —o desde el toque de Dictar, si no hubo aparición— y apunta
+`webViewLoaded`, `captureStarted` (el micro abierto), `firstBuffer`, `firstVolatile` (la
+primera línea en pantalla) y `finishRequested`, en milisegundos con signo. Al insertar,
+tirar o quedarse sin texto escribe una sola línea, con la memoria libre en MB al empezar y
+al terminar:
+
+    dictation=inserted appear=+0 startRequested=+3 webViewLoaded=+812 captureStarted=+905 firstBuffer=+1043 firstVolatile=+1520 finishRequested=+4210 inserted=+4480 memMB=58/41
+
+Un paso que no llegó va como `-`, y un tiempo anterior al `appear` —el web view que ya
+estaba cargado— va en negativo. Se lee desde el Mac con:
+
+    log stream --predicate 'subsystem == "com.ppardocotos.globo.keyboard" && category == "perf"'
+
 ### Abrir Sotto
 
 La app registra el esquema `globo` (`CFBundleURLTypes` en `ios/Globo/Info.plist`). Cuando el
@@ -306,7 +350,9 @@ SwiftUI, una sola pantalla con lista:
      activar «Permitir acceso completo». Botón que abre `UIApplication.openSettingsURLString`.
 - **Ajustes** (en el App Group, ver abajo): idioma, volver al teclado anterior, cortar
   solo tras un silencio (No / 1,5 s / 2,5 s), puntuación hablada, empezar a grabar al
-  aparecer.
+  aparecer, filtrar ruido y música (`voiceProcessing`, con la nota de los auriculares
+  Bluetooth) y «Vocabulario propio», un editor de los términos con un botón para volver a
+  los de fábrica.
 - **Prueba**: un `TextField` para probar el teclado sin salir de la app.
 
 ## Ajustes compartidos
@@ -322,7 +368,8 @@ cada `viewWillAppear` (con Acceso completo puede leer el App Group).
 | `returnAfterInsert` | Bool | true |
 | `silenceStopMs` | Int | 0 (no corta solo) |
 | `spokenPunctuation` | Bool | true |
-| `vocabulary` | String | `Quod`, `Catala`, `Badulaque`, `CiTIUS`, `OSIX` y `Sotto`, uno por línea (ver «Términos propios»; todavía sin pantalla en la app) |
+| `voiceProcessing` | Bool | true (cancelación de eco y supresión de ruido en `getUserMedia`; con auriculares Bluetooth puede añadir latencia) |
+| `vocabulary` | String | `Quod`, `Catala`, `Badulaque`, `CiTIUS`, `OSIX` y `Sotto`, uno por línea (ver «Términos propios») |
 
 Además, `microphoneAllowed` (Bool), que no es un ajuste: la app lo pone a true al conceder
 el micrófono. Dentro de un teclado, `recordPermission` devuelve lo que el proceso leyó al
