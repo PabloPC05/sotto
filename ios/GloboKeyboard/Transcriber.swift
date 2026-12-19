@@ -46,6 +46,8 @@ final class Transcriber {
     private var analyzer: SpeechAnalyzer?
     private var analyzerFormat: AVAudioFormat?
     private var converter: AVAudioConverter?
+    /// El búfer de entrada que se reutiliza mientras haya conversor; cambia con `inputFormat`.
+    private var sourceBuffer: AVAudioPCMBuffer?
     private var setup: Task<Void, Never>?
     private var reading: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
@@ -103,6 +105,8 @@ final class Transcriber {
             return
         }
         inputFormat = format
+        // El búfer guardado es del formato viejo.
+        sourceBuffer = nil
         if !started {
             // Lo guardado está al ritmo viejo: con el formato nuevo se leería mal.
             pending = []
@@ -146,6 +150,7 @@ final class Transcriber {
         analyzer = nil
         analyzerFormat = nil
         converter = nil
+        sourceBuffer = nil
     }
 
     // MARK: - Puesta en marcha
@@ -302,10 +307,23 @@ final class Transcriber {
     private func feed(_ data: Data) {
         let frames = data.count / MemoryLayout<Int16>.size
         guard frames > 0, let format = analyzerFormat else { return }
-        guard let source = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: AVAudioFrameCount(frames)) else {
-            return
+        let needed = AVAudioFrameCount(frames)
+        // Con conversor el búfer se gasta en el acto y nadie lo retiene: se reutiliza el de
+        // antes en vez de pedir 4 KB en cada bloque. Sin conversor viaja dentro de
+        // `AnalyzerInput`, que sí lo retiene: ahí hace falta uno nuevo cada vez.
+        let source: AVAudioPCMBuffer
+        if converter != nil, let cached = sourceBuffer, cached.frameCapacity >= needed {
+            source = cached
+        } else {
+            guard let made = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: needed) else {
+                return
+            }
+            if converter != nil {
+                sourceBuffer = made
+            }
+            source = made
         }
-        source.frameLength = AVAudioFrameCount(frames)
+        source.frameLength = needed
         data.withUnsafeBytes { raw in
             guard let base = raw.baseAddress, let target = source.int16ChannelData?[0] else { return }
             memcpy(target, base, frames * MemoryLayout<Int16>.size)
