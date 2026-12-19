@@ -9,6 +9,7 @@ final class SettingsModel: ObservableObject {
     @Published var silenceStopMs: Int { didSet { save() } }
     @Published var spokenPunctuation: Bool { didSet { save() } }
     @Published var voiceProcessing: Bool { didSet { save() } }
+    @Published var vocabulary: String { didSet { save() } }
 
     init() {
         let preferences = GloboPreferences.load()
@@ -18,6 +19,12 @@ final class SettingsModel: ObservableObject {
         silenceStopMs = preferences.silenceStopMs
         spokenPunctuation = preferences.spokenPunctuation
         voiceProcessing = preferences.voiceProcessing
+        vocabulary = preferences.vocabulary
+    }
+
+    /// Vuelve a los términos de fábrica; `didSet` ya se encarga de guardarlos.
+    func resetVocabulary() {
+        vocabulary = GloboPreferences.standard.vocabulary
     }
 
     private func save() {
@@ -28,6 +35,7 @@ final class SettingsModel: ObservableObject {
         preferences.silenceStopMs = silenceStopMs
         preferences.spokenPunctuation = spokenPunctuation
         preferences.voiceProcessing = voiceProcessing
+        preferences.vocabulary = vocabulary
         preferences.save()
     }
 }

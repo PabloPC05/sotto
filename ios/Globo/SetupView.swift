@@ -72,6 +72,10 @@ struct SetupView: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
+
+                    NavigationLink("Vocabulario propio") {
+                        VocabularyEditor(settings: settings)
+                    }
                 }
 
                 Section("Prueba") {
@@ -123,6 +127,34 @@ struct SetupView: View {
     private func openSettings() {
         guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
         openURL(url)
+    }
+}
+
+/// Los términos propios: una línea por término, o `como suena=cómo se escribe`.
+/// Se guardan en el App Group mientras se escribe, como el resto de ajustes.
+private struct VocabularyEditor: View {
+    @ObservedObject var settings: SettingsModel
+
+    var body: some View {
+        Form {
+            Section {
+                TextEditor(text: $settings.vocabulary)
+                    .frame(minHeight: 120)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            } footer: {
+                Text("Un término por línea, o «como suena=cómo se escribe» («cuod=Quod»).")
+            }
+
+            Section {
+                Button("Restablecer los términos por defecto", role: .destructive) {
+                    settings.resetVocabulary()
+                }
+                .disabled(settings.vocabulary == GloboPreferences.standard.vocabulary)
+            }
+        }
+        .navigationTitle("Vocabulario propio")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
