@@ -24,6 +24,9 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
     private var loaded = false
     private var startWhenLoaded = false
     private var capturing = false
+    /// Voz procesada —cancelación de eco y supresión de ruido— como la de Apple. Se guarda
+    /// también para el arranque que espera a que cargue la página.
+    private var voiceProcessing = true
     /// Cada arranque y cada parada la suben. La página repite el número en cada mensaje y
     /// aquí se tira lo que venga de una captura que ya no es la de ahora: al cambiar de
     /// idioma quedan paquetes del arranque anterior en el camino.
@@ -67,7 +70,8 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
     /// La página ya está cargada: el web view y su proceso de WebKit ya están pagados.
     var isLoaded: Bool { loaded }
 
-    func start() {
+    func start(voiceProcessing: Bool = true) {
+        self.voiceProcessing = voiceProcessing
         capturing = true
         generation += 1
         begin(generation)
@@ -92,7 +96,7 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
         startWhenLoaded = false
         // `globoStart` es `async` y devuelve una `Promise`: sin `void`, WebKit intenta pasar
         // el resultado a Swift y en el iPhone falla con `WKErrorJavaScriptResultTypeIsUnsupported`.
-        let script = "void globoStart(\(generation))"
+        let script = "void globoStart(\(generation), \(voiceProcessing ? "true" : "false"))"
         webView.evaluateJavaScript(script) { [weak self] _, error in
             guard let self, let error, self.generation == generation else { return }
             self.onEvent?(.failed(error.localizedDescription))
@@ -190,7 +194,7 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
       if (s) s.getTracks().forEach((t) => t.stop());
       if (c) { try { c.close(); } catch (e) {} }
     }
-    async function globoStart(gen) {
+    async function globoStart(gen, voiceProcessing = true) {
       // Un `globoStart` nuevo siempre manda: si esto se fuera con `return` porque ya había
       // uno esperando el micro, `running` se quedaría encendido y la página no volvería a
       // arrancar. El que esperaba ve su `gen` atrás y suelta lo que hubiera abierto.
@@ -207,7 +211,12 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
         // automática: solo cambiaría el nivel, y con él el medidor y el umbral adaptativo
         // dejarían de decir nada.
         s = await navigator.mediaDevices.getUserMedia({
-          audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: false }
+          audio: {
+            channelCount: 1,
+            echoCancellation: voiceProcessing,
+            noiseSuppression: voiceProcessing,
+            autoGainControl: false
+          }
         });
         if (stale()) return drop(s, null);
         // WebKit no siempre deja elegir el ritmo; entonces vale el que dé, y se informa.
