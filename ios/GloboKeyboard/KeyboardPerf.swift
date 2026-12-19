@@ -67,6 +67,7 @@ enum KeyboardPerf {
         private var finishRequested: TimeInterval?
         /// La memoria libre al empezar y al terminar: es lo que se acaba primero en un teclado.
         private var memoryAtStart = 0
+        private var signpostID: OSSignpostID?
         private var interval: OSSignpostIntervalState?
 
         /// Arranca la cuenta y engancha el intervalo del signpost.
@@ -81,7 +82,10 @@ enum KeyboardPerf {
             finishRequested = nil
             memoryAtStart = MemoryGuard.available
             closeInterval()
-            interval = KeyboardPerf.signposter.beginInterval("dictation")
+            // El mismo id para el intervalo y sus marcas: en Instruments salen dentro.
+            let id = KeyboardPerf.signposter.makeSignpostID()
+            signpostID = id
+            interval = KeyboardPerf.signposter.beginInterval("dictation", id: id)
         }
 
         /// Apunta un paso. `appear` abre dictado siempre; `startRequested`, si aún no había
@@ -98,7 +102,9 @@ enum KeyboardPerf {
                 guard running else { return }
             }
             note(mark)
-            KeyboardPerf.signposter.emitEvent(mark.name)
+            if let signpostID {
+                KeyboardPerf.signposter.emitEvent(mark.name, id: signpostID)
+            }
         }
 
         /// Cierra la cuenta, suelta el intervalo y deja la línea del dictado.
@@ -150,6 +156,7 @@ enum KeyboardPerf {
             guard let interval else { return }
             KeyboardPerf.signposter.endInterval("dictation", interval)
             self.interval = nil
+            signpostID = nil
         }
 
         /// Milisegundos con signo desde el `appear`: `+812`, `-30` si pasó antes, `-` si no llegó.
