@@ -191,10 +191,10 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
       if (c) { try { c.close(); } catch (e) {} }
     }
     async function globoStart(gen) {
-      // Un `globoStop` (o otro `globoStart`) mientras esto espera deja `gen` atrás: cierra lo
-      // que acaba de abrir en vez de seguir con dos streams y dos AudioContext.
+      // Un `globoStart` nuevo siempre manda: si esto se fuera con `return` porque ya había
+      // uno esperando el micro, `running` se quedaría encendido y la página no volvería a
+      // arrancar. El que esperaba ve su `gen` atrás y suelta lo que hubiera abierto.
       current = gen;
-      if (running) return;
       running = true;
       const stale = () => gen !== current;
       let s = null, c = null;
