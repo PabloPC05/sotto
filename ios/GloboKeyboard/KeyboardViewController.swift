@@ -223,6 +223,9 @@ final class KeyboardViewController: UIInputViewController {
         // con el getUserMedia, y lo que llegue mientras se queda en `Transcriber.pending`.
         startTranscriber(rate: defaultCaptureRate)
         guard state == .starting else { return }
+        // Antes de pedir el micro: al abrirlo, WebKit corta la música que esté sonando y
+        // esto apunta que había para pedirle que vuelva al terminar.
+        InterruptedAudio.captureStarted()
         capture?.start()
     }
 
@@ -230,11 +233,14 @@ final class KeyboardViewController: UIInputViewController {
         capture?.stop()
         stopDisplayLink()
         transcriber?.finish()
+        // El micro ya está cerrado: que vuelva la música que cortó el dictado.
+        InterruptedAudio.captureEnded()
     }
 
     private func discardCapture() {
         capture?.stop()
         stopDisplayLink()
+        InterruptedAudio.captureEnded()
         transcriber?.cancel()
         transcriber = nil
         audio = nil

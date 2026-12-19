@@ -176,8 +176,9 @@ esencial:
   URL(string: "https://globo.local/"))` para que sea contexto seguro.
 - `WKUIDelegate.webView(_:requestMediaCapturePermissionFor:initiatedByFrame:type:decisionHandler:)`
   concede solo `.microphone`.
-- La página: `getUserMedia({audio: {channelCount: 1, echoCancellation: false,
-  noiseSuppression: false, autoGainControl: false}})`, `AudioContext({sampleRate: 16000})`,
+- La página: `getUserMedia({audio: {channelCount: 1, echoCancellation: true,
+  noiseSuppression: true, autoGainControl: false}})` (el porqué, en «Música sonando»),
+  `AudioContext({sampleRate: 16000})`,
   `ScriptProcessor` de 2048 muestras (con 1024, a 48 kHz tocaba base64 y `postMessage`
   cada 21 ms), Float32 → Int16, base64, y `postMessage` por un
   `WKScriptMessageHandler` (`{type: "started"}`, `{type: "pcm", data}`,
@@ -195,6 +196,40 @@ esencial:
 
 Cada búfer PCM: a `globo_audio_push` (si devuelve un corte, evento AUTO_STOP) y al
 reconocedor.
+
+### Música sonando
+
+En un teclado no se puede elegir la sesión de audio de la captura: el micro lo abre WebKit
+con `getUserMedia` y esa sesión vive en el proceso de WebKit, que la activa en
+`.playAndRecord` + `.videoChat` y sin `.mixWithOthers` (`AudioSessionIOS::setCategory`, en
+WebKit). Ni el teclado ni la app contenedora la cambian: no hay API para ello,
+`navigator.audioSession` solo elige la categoría (y no ofrece mezclar) y
+`WKWebViewConfiguration` no tiene nada de sesión —`allowsInlineMediaPlayback` y
+`mediaTypesRequiringUserActionForPlayback` son del arranque de los medios de la página, no
+de la captura—. Es decir: `.duckOthers` y `.mixWithOthers` no están al alcance de un teclado,
+y al empezar a dictar con música puesta la música se corta.
+
+Lo que sí se hace:
+
+- Pedir la voz procesada del sistema (`echoCancellation: true`, `noiseSuppression: true`):
+  la música que se cuele por el micro llega muy por debajo de la voz, así que el VAD del
+  núcleo —umbral adaptativo sobre el ruido de fondo, con mínimo de -50 dBFS— y
+  `SpeechAnalyzer` ven voz, no canción. `autoGainControl` se queda apagado: solo cambiaría
+  el nivel, y con él el medidor (`globo_audio_level`) y el umbral adaptativo dejarían de
+  decir nada. Los tres son pistas, no exigencias: lo que WebKit no soporte, lo ignora.
+- Avisar al terminar con la sesión del propio teclado (`InterruptedAudio`): al abrir el
+  micro se apunta `AVAudioSession.isOtherAudioPlaying`; si sonaba algo, 0,5 s después de
+  cerrarlo —cuando WebKit ya soltó su sesión, y solo si ya no suena nada— se activa la
+  sesión del teclado en `.playback` y se desactiva con `.notifyOthersOnDeactivation`, que
+  es lo que hace volver a los reproductores que atienden `.shouldResume`. Es un aviso, no
+  una garantía: cada app decide si lo escucha, y si el teclado se cierra, la extensión
+  puede quedarse sin tiempo para darlo.
+
+En la app contenedora, que sí podría tener la captura, el caso se resuelve al revés:
+`.playAndRecord` en modo `.measurement` con `.mixWithOthers` (nunca `.duckOthers`) deja la
+música sonando mientras se graba, y al acabar se desactiva con `setActive(false, options:
+.notifyOthersOnDeactivation)`. Hoy Globo no graba en la app —el dictado vive en el
+teclado—, así que ahí no hay nada que arreglar.
 
 ### Reconocimiento de voz
 
@@ -349,5 +384,5 @@ analítica, red. Nada de dependencias de Swift Package Manager.
 ## Lo que solo se prueba en un iPhone
 
 El micrófono dentro del teclado, el punto naranja, el cambio con 🌐, el regreso al
-teclado anterior y la memoria del teclado. El simulador solo demuestra que compila y
-que la interfaz se dibuja.
+teclado anterior, la memoria del teclado y si la música que corta el dictado vuelve sola.
+El simulador solo demuestra que compila y que la interfaz se dibuja.
