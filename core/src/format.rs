@@ -345,30 +345,61 @@ pub fn format(
 
 /// Términos propios, ya formateado el texto: Apple escribe «quod» o «citius» donde va
 /// «Quod» o «CiTIUS». `vocabulary` trae una línea por término, «de=cómo se escribe» o solo
-/// «Palabra», que únicamente arregla las mayúsculas. Se mira sin distinguir mayúsculas y
-/// solo la palabra entera; una línea vacía o sin nada a la derecha no hace nada.
+/// «Palabra», que únicamente arregla las mayúsculas. El término puede tener varias palabras
+/// («t3 code=T3 Code», «dev machine=dev-machine»). Se mira sin distinguir mayúsculas y solo
+/// palabras enteras, gana el término más largo y una línea vacía o sin nada a la derecha no
+/// hace nada.
 pub fn replace_terms(text: &str, vocabulary: &str) -> String {
     let terms = parse_terms(vocabulary);
     if terms.is_empty() || text.is_empty() {
         return text.to_string();
     }
+    let chunks = chunks(text);
+    let words: Vec<usize> = chunks
+        .iter()
+        .enumerate()
+        .filter(|(_, chunk)| matches!(chunk, Chunk::Word(_)))
+        .map(|(index, _)| index)
+        .collect();
     let mut out = String::with_capacity(text.len());
-    let mut word = String::new();
-    for character in text.chars() {
-        if character.is_alphanumeric() {
-            word.push(character);
-        } else {
-            flush_term(&mut out, &mut word, &terms);
-            out.push(character);
+    let mut chunk_index = 0;
+    let mut word_index = 0;
+
+    while chunk_index < chunks.len() {
+        if word_index < words.len() && words[word_index] == chunk_index {
+            let hit = terms
+                .iter()
+                .find(|term| matches_term(&chunks, &words, word_index, term));
+            if let Some(term) = hit {
+                out.push_str(&term.to);
+                // Se salta las palabras del término y lo que las separaba.
+                chunk_index = words[word_index + term.words.len() - 1] + 1;
+                word_index += term.words.len();
+                continue;
+            }
+            word_index += 1;
         }
+        match &chunks[chunk_index] {
+            Chunk::Word(part) | Chunk::Gap(part) => out.push_str(part),
+        }
+        chunk_index += 1;
     }
-    flush_term(&mut out, &mut word, &terms);
     out
 }
 
-/// Pares (en minúsculas lo que llega, cómo se escribe) en el orden en que se leen.
-fn parse_terms(vocabulary: &str) -> Vec<(String, String)> {
-    let mut terms: Vec<(String, String)> = Vec::new();
+/// Un término propio: las palabras que se buscan y cómo se escribe.
+struct Term {
+    /// Palabras del término, ya en minúsculas.
+    words: Vec<String>,
+    /// Lo que había entre cada palabra y la siguiente en la lista; una menos que `words`.
+    gaps: Vec<String>,
+    /// Cómo se escribe.
+    to: String,
+}
+
+/// Términos de la lista, el más largo primero, y el primero que llega manda.
+fn parse_terms(vocabulary: &str) -> Vec<Term> {
+    let mut terms: Vec<Term> = Vec::new();
     for line in vocabulary.lines() {
         let line = line.trim();
         if line.is_empty() {
@@ -381,26 +412,127 @@ fn parse_terms(vocabulary: &str) -> Vec<(String, String)> {
         if from.is_empty() || to.is_empty() {
             continue;
         }
-        let from = from.to_lowercase();
-        // El primero manda: dos líneas para el mismo término no se pisan.
-        if !terms.iter().any(|(known, _)| *known == from) {
-            terms.push((from, to.to_string()));
+        let term = split_term(from, to);
+        if term.words.is_empty() {
+            continue;
+        }
+        // Dos líneas para el mismo término no se pisan: la primera manda.
+        let repeated = terms
+            .iter()
+            .any(|known| known.words == term.words && known.gaps == term.gaps);
+        if !repeated {
+            terms.push(term);
         }
     }
+    // Lo más largo primero: «t3 code» gana a «t3». El orden de la lista manda entre iguales.
+    terms.sort_by_key(|term| std::cmp::Reverse(term.words.len()));
     terms
 }
 
-/// Escribe la palabra que toca, con su forma propia si está en la lista.
-fn flush_term(out: &mut String, word: &mut String, terms: &[(String, String)]) {
-    if word.is_empty() {
-        return;
+/// Parte «de=cómo se escribe» en palabras y en lo que las separaba.
+fn split_term(from: &str, to: &str) -> Term {
+    let mut words: Vec<String> = Vec::new();
+    let mut gaps: Vec<String> = Vec::new();
+    let mut word = String::new();
+    let mut gap = String::new();
+    for character in from.chars() {
+        if character.is_alphanumeric() {
+            if !gap.is_empty() && !words.is_empty() {
+                gaps.push(std::mem::take(&mut gap));
+            }
+            gap.clear();
+            word.extend(character.to_lowercase());
+        } else {
+            if !word.is_empty() {
+                words.push(std::mem::take(&mut word));
+            }
+            gap.push(character);
+        }
     }
-    let lower = word.to_lowercase();
-    match terms.iter().find(|(from, _)| *from == lower) {
-        Some((_, to)) => out.push_str(to),
-        None => out.push_str(word),
+    if !word.is_empty() {
+        words.push(word);
     }
-    word.clear();
+    // La cola de signos de una línea rota no cuenta como hueco.
+    gaps.truncate(words.len().saturating_sub(1));
+    Term {
+        words,
+        gaps,
+        to: to.to_string(),
+    }
+}
+
+/// El texto en palabras y en lo que las separa, para casar términos de varias palabras.
+enum Chunk<'a> {
+    Word(&'a str),
+    Gap(&'a str),
+}
+
+fn chunks(text: &str) -> Vec<Chunk<'_>> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut word: Option<bool> = None;
+    for (index, character) in text.char_indices() {
+        let is_word = character.is_alphanumeric();
+        match word {
+            None => {
+                word = Some(is_word);
+                start = index;
+            }
+            Some(previous) if previous != is_word => {
+                out.push(chunk(previous, &text[start..index]));
+                word = Some(is_word);
+                start = index;
+            }
+            Some(_) => {}
+        }
+    }
+    if let Some(previous) = word {
+        out.push(chunk(previous, &text[start..]));
+    }
+    out
+}
+
+fn chunk(word: bool, part: &str) -> Chunk<'_> {
+    if word {
+        Chunk::Word(part)
+    } else {
+        Chunk::Gap(part)
+    }
+}
+
+/// ¿El término empieza en la palabra `start`, entero y palabra a palabra?
+fn matches_term(chunks: &[Chunk], words: &[usize], start: usize, term: &Term) -> bool {
+    let count = term.words.len();
+    if count == 0 || start + count > words.len() {
+        return false;
+    }
+    for (offset, wanted) in term.words.iter().enumerate() {
+        let Chunk::Word(word) = &chunks[words[start + offset]] else {
+            return false;
+        };
+        if word.to_lowercase() != *wanted {
+            return false;
+        }
+        if offset > 0 {
+            let Chunk::Gap(seen) = &chunks[words[start + offset - 1] + 1] else {
+                return false;
+            };
+            if !gap_matches(&term.gaps[offset - 1], seen) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// ¿Lo que separa dos palabras cuadra? Un hueco en blanco en la lista casa con cualquier
+/// racha de espacios; un signo, solo consigo mismo.
+fn gap_matches(wanted: &str, seen: &str) -> bool {
+    if wanted.trim().is_empty() {
+        !seen.is_empty() && seen.chars().all(char::is_whitespace)
+    } else {
+        seen == wanted
+    }
 }
 
 /// Tabla de nombres del idioma y si hay que abrir las preguntas y exclamaciones.
@@ -735,23 +867,93 @@ fn tidy(text: &str) -> String {
             capital = false;
         }
         out.push(character);
+        // El punto de un dominio, una URL, un correo o una versión no separa frases.
+        let glued = inside_a_link(&chars, index);
         match character {
             '\n' => capital = true,
             '.' | '?' | '!' | '…' => {
-                if !is_decimal(&chars, index) {
+                if !is_decimal(&chars, index) && !glued {
                     capital = true;
                     if needs_space_after(&chars, index) {
                         out.push(' ');
                     }
                 }
             }
-            ',' | ';' | ':' if !is_decimal(&chars, index) && needs_space_after(&chars, index) => {
+            ',' | ';' | ':'
+                if !is_decimal(&chars, index) && !glued && needs_space_after(&chars, index) =>
+            {
                 out.push(' ');
             }
             _ => {}
         }
     }
     out
+}
+
+/// Extensiones que delatan un dominio. Se dejan fuera las que también son palabras
+/// corrientes («no», «se», «so», «my», «me», «it», «is», «in», «us», «to», «id»), para no
+/// dejar una frase sin su punto; «es» y «de» se quedan por ser las de casa.
+const TLDS: &[&str] = &[
+    "com", "org", "net", "edu", "gov", "mil", "int", "info", "biz", "name", "pro", "app", "dev",
+    "tech", "blog", "page", "site", "store", "shop", "online", "website", "space", "cloud",
+    "media", "news", "live", "email", "link", "design", "studio", "art", "bio", "io", "co", "gg",
+    "sh", "fm", "md", "tv", "cc", "xyz", "es", "de", "mx", "ar", "cl", "pe", "uy", "ve", "bo",
+    "py", "ec", "br", "pt", "fr", "uk", "ie", "nl", "be", "ch", "at", "fi", "dk", "pl", "cz", "gr",
+    "ru", "ua", "tr", "il", "za", "ng", "ke", "ca", "au", "nz", "jp", "cn", "kr", "tw", "hk", "sg",
+    "th", "vn", "ph",
+];
+
+/// ¿El signo de `index` va dentro de un dominio, una URL o un correo? Ahí no se separa ni
+/// se pone mayúscula: `ppardocotos.com`, `github.com/PabloPC05`, `info@gara.bio`,
+/// `https://pablo.dev`, `v4.1`.
+fn inside_a_link(chars: &[char], index: usize) -> bool {
+    let previous = index.checked_sub(1).and_then(|before| chars.get(before));
+    let next = chars.get(index + 1);
+    if !previous.is_some_and(|&c| is_link_char(c)) || !next.is_some_and(|&c| is_link_char(c)) {
+        return false;
+    }
+    is_a_link(link_around(chars, index))
+}
+
+/// Lo que puede ir pegado dentro de un dominio, una URL o un correo.
+fn is_link_char(character: char) -> bool {
+    character.is_alphanumeric()
+        || matches!(
+            character,
+            '.' | '-' | '_' | '@' | '%' | '+' | '~' | '/' | ':'
+        )
+}
+
+/// El pegote que rodea a `index`, sin espacios: `https://github.com/PabloPC05`.
+fn link_around(chars: &[char], index: usize) -> &[char] {
+    let mut start = index;
+    while start > 0 && is_link_char(chars[start - 1]) {
+        start -= 1;
+    }
+    let mut end = index + 1;
+    while end < chars.len() && is_link_char(chars[end]) {
+        end += 1;
+    }
+    &chars[start..end]
+}
+
+/// ¿El pegote es un correo, una URL o un dominio? Sin pegote, es prosa.
+fn is_a_link(link: &[char]) -> bool {
+    link.contains(&'@')
+        || link.contains(&'/')
+        || link
+            .iter()
+            .rposition(|&character| character == '.')
+            .is_some_and(|last| is_tld(&link[last + 1..]))
+}
+
+/// ¿La última etiqueta del pegote es una extensión conocida?
+fn is_tld(label: &[char]) -> bool {
+    if label.len() < 2 || label.len() > 24 || !label.iter().all(char::is_ascii_alphabetic) {
+        return false;
+    }
+    let label: String = label.iter().flat_map(|c| c.to_lowercase()).collect();
+    TLDS.contains(&label.as_str())
 }
 
 /// Quita los espacios antes de un cierre, después de una apertura y junto a un salto.
@@ -1175,6 +1377,48 @@ mod tests {
     }
 
     #[test]
+    fn links_versions_and_emails_keep_their_dots() {
+        let cases = [
+            ("escríbeme a ppardocotos.com", "escríbeme a ppardocotos.com"),
+            ("mira github.com/PabloPC05", "mira github.com/PabloPC05"),
+            ("mándalo a info@gara.bio", "mándalo a info@gara.bio"),
+            (
+                "la web www.pablo.dev sigue ahí",
+                "la web www.pablo.dev sigue ahí",
+            ),
+            (
+                "entra en https://globo.es/alta",
+                "entra en https://globo.es/alta",
+            ),
+            (
+                "correo: pablo.pc05@gmail.com",
+                "correo: pablo.pc05@gmail.com",
+            ),
+            (
+                "mira github.com/PabloPC05/globo ahí",
+                "mira github.com/PabloPC05/globo ahí",
+            ),
+            ("el README.md del repo", "el README.md del repo"),
+            ("lo vi en GLOBO.ES ayer", "lo vi en GLOBO.ES ayer"),
+            ("tengo la v4.1", "tengo la v4.1"),
+            ("actualiza a la 17.4.1 ya", "actualiza a la 17.4.1 ya"),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(es(input), expected, "entrada {input:?}");
+        }
+    }
+
+    #[test]
+    fn a_dot_between_words_still_breaks_the_sentence() {
+        assert_eq!(es("eso.no"), "eso. No");
+        assert_eq!(es("vale.quizá"), "vale. Quizá");
+        assert_eq!(es("hola.adiós"), "hola. Adiós");
+        // También con la puntuación hablada de por medio.
+        assert_eq!(es("hola punto y seguido adiós"), "hola. Adiós");
+        assert_eq!(es("mi web punto com"), "mi web punto com");
+    }
+
+    #[test]
     fn capitals_after_marks_and_newlines() {
         assert_eq!(es("hola. adiós"), "hola. Adiós");
         assert_eq!(es("hola\nadiós"), "hola\nAdiós");
@@ -1332,6 +1576,73 @@ mod tests {
             );
         }
         assert_eq!(replace_terms("", VOCABULARY), "");
+    }
+
+    #[test]
+    fn own_terms_can_have_several_words() {
+        let vocabulary = "t3 code=T3 Code\nclaude code=Claude Code\ndev machine=dev-machine";
+        let cases = [
+            ("abre t3 code ahora", "abre T3 Code ahora"),
+            ("en T3 Code va bien", "en T3 Code va bien"),
+            ("con CLAUDE CODE me apaño", "con Claude Code me apaño"),
+            ("mi dev machine está lenta", "mi dev-machine está lenta"),
+            ("DEV MACHINE arriba", "dev-machine arriba"),
+            ("t3  code", "T3 Code"),
+            ("¿t3 code?", "¿T3 Code?"),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(
+                replace_terms(input, vocabulary),
+                expected,
+                "entrada {input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_longest_term_wins() {
+        assert_eq!(
+            replace_terms("t3 code y t3", "t3=T3\nt3 code=T3 Code"),
+            "T3 Code y T3"
+        );
+        // El orden de la lista no cambia quién gana.
+        assert_eq!(
+            replace_terms("t3 code y t3", "t3 code=T3 Code\nt3=T3"),
+            "T3 Code y T3"
+        );
+        assert_eq!(
+            replace_terms("abre t3 code", "code=Code\nt3 code=T3 Code"),
+            "abre T3 Code"
+        );
+    }
+
+    #[test]
+    fn multi_word_terms_need_every_word_whole() {
+        let vocabulary = "t3 code=T3 Code\nosix beta=OSIX Beta";
+        let untouched = [
+            "t3code",
+            "t3 y code",
+            "t3 codes",
+            "sit3 code",
+            "t3, code",
+            "t3. code",
+            "osixbeta",
+            "quodlibet y osixbeta",
+        ];
+        for input in untouched {
+            assert_eq!(replace_terms(input, vocabulary), input, "entrada {input:?}");
+        }
+    }
+
+    #[test]
+    fn multi_word_terms_tolerate_broken_lines() {
+        assert_eq!(replace_terms("t3 code", "t3  code = T3 Code \n"), "T3 Code");
+        // Solo la palabra escrita bien: sin `=` manda cómo se escribió en la lista.
+        assert_eq!(replace_terms("T3 CODE", "t3 code"), "t3 code");
+        assert_eq!(replace_terms("t3 code", "t3 code="), "t3 code");
+        assert_eq!(replace_terms("t3 code", "=T3 Code"), "t3 code");
+        assert_eq!(replace_terms("t3 code", "t3 code=Uno\nt3 code=Dos"), "Uno");
+        assert_eq!(replace_terms("", "t3 code=T3 Code"), "");
     }
 
     #[test]
