@@ -65,6 +65,13 @@ struct SetupView: View {
                     }
 
                     Toggle("Puntuación hablada", isOn: $settings.spokenPunctuation)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle("Filtrar ruido y música", isOn: $settings.voiceProcessing)
+                        Text("En auriculares Bluetooth puede añadir latencia al cambiar al perfil de voz.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 Section("Prueba") {
