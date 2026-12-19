@@ -46,6 +46,10 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
     private func load() {
         let configuration = WKWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true
+        // Estas dos son del arranque de los medios de la página —que el AudioContext suene
+        // sin un toque—, no de la sesión de audio de la captura: la música que corta el
+        // dictado depende de esa sesión, que no se configura desde aquí (docs/SPEC.md,
+        // «Música sonando»).
         configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.userContentController.add(WeakScriptHandler(self), name: Self.handlerName)
 
@@ -191,8 +195,14 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
       let s = null, c = null;
       try {
         release();
+        // Voz procesada, como la de Apple: la supresión de ruido —y la cancelación de eco,
+        // que es la que enciende la cadena— dejan la música que se cuela por el micro muy
+        // por debajo de la voz, que es lo que miran el VAD y el transcriptor. No evita que
+        // el micro corte la música: esa sesión es de WebKit, no del teclado. Sin ganancia
+        // automática: solo cambiaría el nivel, y con él el medidor y el umbral adaptativo
+        // dejarían de decir nada.
         s = await navigator.mediaDevices.getUserMedia({
-          audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+          audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: false }
         });
         if (stale()) return drop(s, null);
         // WebKit no siempre deja elegir el ritmo; entonces vale el que dé, y se informa.
