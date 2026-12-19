@@ -52,6 +52,8 @@ targets:
         excludes:
           - Info.plist
           - GloboKeyboard.entitlements
+          # Solo lo incluye el compilador por SWIFT_OBJC_BRIDGING_HEADER.
+          - Bridging.h
       - path: Shared
     dependencies:
       # Biblioteca estática: se enlaza, no se incrusta.
@@ -69,6 +71,8 @@ targets:
         CODE_SIGN_STYLE: Automatic
         INFOPLIST_FILE: GloboKeyboard/Info.plist
         CODE_SIGN_ENTITLEMENTS: GloboKeyboard/GloboKeyboard.entitlements
+        # `os_proc_available_memory()` no entra con `import os`: llega por esta cabecera.
+        SWIFT_OBJC_BRIDGING_HEADER: GloboKeyboard/Bridging.h
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
         SKIP_INSTALL: YES
 

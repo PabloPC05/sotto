@@ -7,20 +7,24 @@ struct SetupView: View {
     @StateObject private var setup = SetupModel()
     @State private var testText = ""
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         NavigationStack {
             List {
                 Section("Puesta en marcha") {
                     StepRow(
-                        done: setup.microphone,
+                        done: setup.microphonePermission == .granted,
                         title: "Micrófono",
-                        detail: setup.microphone
-                            ? "Concedido."
-                            : "Globo necesita el micrófono para dictar. Nada de lo que digas sale del iPhone.",
-                        actionTitle: setup.microphone ? nil : "Permitir"
+                        detail: microphoneDetail,
+                        actionTitle: microphoneActionTitle
                     ) {
-                        setup.requestMicrophone()
+                        // Con el permiso ya denegado, iOS ignora la petición sin avisar: solo queda Ajustes.
+                        if setup.microphonePermission == .denied {
+                            openSettings()
+                        } else {
+                            setup.requestMicrophone()
+                        }
                     }
 
                     ForEach(SetupModel.languages, id: \.self) { language in
@@ -35,9 +39,9 @@ struct SetupView: View {
                     }
 
                     StepRow(
-                        done: false,
+                        done: setup.keyboardEnabled,
                         title: "Teclado y Acceso completo",
-                        detail: "Ajustes › General › Teclado › Teclados › Añadir teclado › Globo, y activa «Permitir acceso completo».",
+                        detail: keyboardDetail,
                         actionTitle: "Abrir Ajustes"
                     ) {
                         openSettings()
@@ -73,7 +77,40 @@ struct SetupView: View {
             .task {
                 await setup.refresh()
             }
+            // Los permisos y el teclado se cambian en Ajustes: al volver, se vuelven a mirar.
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .active else { return }
+                Task { await setup.refresh() }
+            }
         }
+    }
+
+    private var microphoneDetail: String {
+        switch setup.microphonePermission {
+        case .granted:
+            return "Concedido."
+        case .denied:
+            return "Denegado. Actívalo en Ajustes › Globo › Micrófono."
+        case .undetermined:
+            return "Globo necesita el micrófono para dictar. Nada de lo que digas sale del iPhone."
+        }
+    }
+
+    private var microphoneActionTitle: String? {
+        switch setup.microphonePermission {
+        case .granted:
+            return nil
+        case .denied:
+            return "Abrir Ajustes"
+        case .undetermined:
+            return "Permitir"
+        }
+    }
+
+    private var keyboardDetail: String {
+        setup.keyboardEnabled
+            ? "Ya está añadido. Recuerda activar «Permitir acceso completo» en Ajustes › General › Teclado › Teclados › Globo."
+            : "Ajustes › General › Teclado › Teclados › Añadir teclado › Globo, y activa «Permitir acceso completo»."
     }
 
     private func openSettings() {

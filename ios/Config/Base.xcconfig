@@ -7,7 +7,7 @@ GLOBO_BUNDLE_ID = com.ppardocotos.globo.beta
 GLOBO_APP_GROUP = group.com.ppardocotos.globo.beta
 
 SWIFT_VERSION = 5.0
-SWIFT_STRICT_CONCURRENCY = minimal
+SWIFT_STRICT_CONCURRENCY = targeted
 IPHONEOS_DEPLOYMENT_TARGET = 26.0
 TARGETED_DEVICE_FAMILY = 1
 CODE_SIGN_STYLE = Automatic

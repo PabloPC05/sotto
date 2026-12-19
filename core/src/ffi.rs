@@ -26,6 +26,7 @@ pub struct GloboFormatOptions {
     pub context_before: *const c_char,
     pub context_after: *const c_char,
     pub spoken_punctuation: bool,
+    pub vocabulary: *const c_char,
 }
 
 /// Texto de un `const char *`: NULL o UTF-8 inválido se leen como "".
@@ -136,6 +137,7 @@ pub unsafe extern "C" fn globo_format(
     };
     let before = unsafe { text(options.context_before) };
     let after = unsafe { text(options.context_after) };
+    let vocabulary = unsafe { text(options.vocabulary) };
     let formatted = format::format(
         transcript,
         language,
@@ -143,6 +145,7 @@ pub unsafe extern "C" fn globo_format(
         after,
         options.spoken_punctuation,
     );
+    let formatted = format::replace_terms(&formatted, vocabulary);
     CString::new(formatted).unwrap_or_default().into_raw()
 }
 

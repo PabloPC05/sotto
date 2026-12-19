@@ -99,21 +99,25 @@ enum GloboFormat {
         language: String,
         before: String,
         after: String,
-        spokenPunctuation: Bool
+        spokenPunctuation: Bool,
+        vocabulary: String
     ) -> String {
         language.withCString { languagePointer in
             before.withCString { beforePointer in
                 after.withCString { afterPointer in
-                    transcript.withCString { transcriptPointer in
-                        let options = GloboFormatOptions(
-                            language: languagePointer,
-                            context_before: beforePointer,
-                            context_after: afterPointer,
-                            spoken_punctuation: spokenPunctuation
-                        )
-                        guard let formatted = globo_format(transcriptPointer, options) else { return "" }
-                        defer { globo_string_free(formatted) }
-                        return String(cString: formatted)
+                    vocabulary.withCString { vocabularyPointer in
+                        transcript.withCString { transcriptPointer in
+                            let options = GloboFormatOptions(
+                                language: languagePointer,
+                                context_before: beforePointer,
+                                context_after: afterPointer,
+                                spoken_punctuation: spokenPunctuation,
+                                vocabulary: vocabularyPointer
+                            )
+                            guard let formatted = globo_format(transcriptPointer, options) else { return "" }
+                            defer { globo_string_free(formatted) }
+                            return String(cString: formatted)
+                        }
                     }
                 }
             }

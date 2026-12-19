@@ -12,6 +12,7 @@ enum GloboPreferenceKey {
     static let returnAfterInsert = "returnAfterInsert"
     static let silenceStopMs = "silenceStopMs"
     static let spokenPunctuation = "spokenPunctuation"
+    static let vocabulary = "vocabulary"
     static let microphoneAllowed = "microphoneAllowed"
 }
 
@@ -21,19 +22,41 @@ struct GloboPreferences {
     var returnAfterInsert: Bool
     var silenceStopMs: Int
     var spokenPunctuation: Bool
+    /// Términos propios, una línea por término; ver «Términos propios» en docs/SPEC.md.
+    var vocabulary: String
 
     static let standard = GloboPreferences(
         language: "es-ES",
         autoStart: true,
         returnAfterInsert: true,
         silenceStopMs: 0,
-        spokenPunctuation: true
+        spokenPunctuation: true,
+        vocabulary: "Quod\nCatala\nBadulaque\nCiTIUS\nOSIX\nGlobo"
     )
 
     var locale: Locale { Locale(identifier: language) }
     /// El otro idioma de la pastilla ES/EN.
     var otherLanguage: String { language == "en-US" ? "es-ES" : "en-US" }
     var pill: String { language == "en-US" ? "EN" : "ES" }
+
+    /// Los términos como se escriben, para sesgar el reconocedor (`AnalysisContext`).
+    /// Se queda con el lado derecho de cada línea y con un tope: el contexto es un aviso,
+    /// no una lista larga.
+    var vocabularyTerms: [String] {
+        var terms: [String] = []
+        for line in vocabulary.split(whereSeparator: \.isNewline) {
+            let sides = line.split(separator: "=", maxSplits: 1)
+            let written = String(sides.count == 2 ? sides[1] : sides[0])
+                .trimmingCharacters(in: .whitespaces)
+            guard !written.isEmpty, !terms.contains(written) else { continue }
+            terms.append(written)
+            if terms.count == Self.maximumVocabularyTerms { break }
+        }
+        return terms
+    }
+
+    /// Más términos que esto no ayudan al reconocedor.
+    private static let maximumVocabularyTerms = 20
 
     static func load() -> GloboPreferences {
         guard let defaults = UserDefaults(suiteName: GloboPreferenceKey.appGroup) else {
@@ -55,6 +78,10 @@ struct GloboPreferences {
         if defaults.object(forKey: GloboPreferenceKey.spokenPunctuation) != nil {
             preferences.spokenPunctuation = defaults.bool(forKey: GloboPreferenceKey.spokenPunctuation)
         }
+        // Un vocabulario vacío es un vocabulario apagado: solo se respeta si está guardado.
+        if let vocabulary = defaults.string(forKey: GloboPreferenceKey.vocabulary) {
+            preferences.vocabulary = vocabulary
+        }
         return preferences
     }
 
@@ -65,6 +92,7 @@ struct GloboPreferences {
         defaults.set(returnAfterInsert, forKey: GloboPreferenceKey.returnAfterInsert)
         defaults.set(silenceStopMs, forKey: GloboPreferenceKey.silenceStopMs)
         defaults.set(spokenPunctuation, forKey: GloboPreferenceKey.spokenPunctuation)
+        defaults.set(vocabulary, forKey: GloboPreferenceKey.vocabulary)
     }
 }
 

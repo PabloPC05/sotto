@@ -2,13 +2,34 @@ import UIKit
 
 /// La interfaz del teclado: línea de estado, medidor, tiempo y teclas. Solo UIKit.
 final class KeyboardView: UIView {
-    static let height: CGFloat = 200
+    /// Lo que pide medir el teclado: en horizontal el iPhone deja poco alto, así que encoge.
+    static func height(compact: Bool) -> CGFloat { compact ? 156 : 200 }
 
     var onCancel: (() -> Void)?
     var onDone: (() -> Void)?
     var onDelete: (() -> Void)?
     var onReturn: (() -> Void)?
     var onLanguage: (() -> Void)?
+    var onUndo: (() -> Void)?
+    var onOpenApp: (() -> Void)?
+
+    /// Deshacer el último dictado: solo mientras su texto siga donde se insertó.
+    var showsUndo = false {
+        didSet { undoButton.isHidden = !showsUndo }
+    }
+
+    /// «Abrir Globo»: solo cuando el fallo se arregla en la app y hay Acceso completo.
+    var showsOpenApp = false {
+        didSet { openAppButton.isHidden = !showsOpenApp }
+    }
+
+    /// La tecla de retorno copia la del campo donde se escribe (`returnKeyType`).
+    var returnKeyType: UIReturnKeyType = .default {
+        didSet {
+            guard returnKeyType != oldValue else { return }
+            applyReturnKey()
+        }
+    }
 
     /// El botón del globo lo engancha el controlador a `handleInputModeList`.
     let globeButton = UIButton(type: .system)
@@ -18,6 +39,8 @@ final class KeyboardView: UIView {
     }
 
     private let statusLabel = UILabel()
+    private let undoButton = UIButton(type: .system)
+    private let openAppButton = UIButton(type: .system)
     private let timeLabel = UILabel()
     private let meter = LevelMeterView(frame: .zero)
     private let cancelButton = UIButton(type: .system)
@@ -27,6 +50,12 @@ final class KeyboardView: UIView {
     private let languageButton = UIButton(type: .system)
     private var deleteDelay: Timer?
     private var deleteRepeat: Timer?
+    private var compact = false
+    private var column: UIStackView?
+    private var columnInsets: [NSLayoutConstraint] = []
+    private var keysHeight: NSLayoutConstraint?
+    private var middleMinHeight: NSLayoutConstraint?
+    private var meterHeight: NSLayoutConstraint?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -77,6 +106,19 @@ final class KeyboardView: UIView {
         timeLabel.text = String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 
+    /// En horizontal el teclado mide 156 pt: el mismo contenido, con menos aire alrededor.
+    func setCompact(_ compact: Bool) {
+        guard compact != self.compact else { return }
+        self.compact = compact
+        column?.spacing = compact ? 6 : 10
+        keysHeight?.constant = compact ? 44 : 52
+        middleMinHeight?.constant = compact ? 40 : 56
+        meterHeight?.constant = compact ? 40 : 52
+        for inset in columnInsets {
+            inset.constant = compact ? 8 : 10
+        }
+    }
+
     /// Lo ya entendido en gris y el tramo provisional más claro, en la misma etiqueta.
     private static func attributed(_ live: LiveLine) -> NSAttributedString {
         let font = UIFont.preferredFont(forTextStyle: .subheadline)
@@ -120,7 +162,7 @@ final class KeyboardView: UIView {
         style(languageButton, label: "Cambiar de idioma")
         languageButton.setTitle("ES", for: .normal)
         style(deleteButton, image: "delete.left", label: "Borrar")
-        style(returnButton, image: "return", label: "Salto de línea")
+        style(returnButton, label: "Salto de línea")
         style(globeButton, image: "globe", label: "Teclado")
 
         // El ✓ grande, azul; en reposo se convierte en «Dictar».
@@ -150,6 +192,26 @@ final class KeyboardView: UIView {
         middle.alignment = .center
         middle.spacing = 12
 
+        // La línea de estado lleva a su derecha las acciones que caben ahí: deshacer el
+        // último dictado y abrir Globo cuando el fallo se arregla en la app.
+        styleAction(
+            undoButton,
+            title: "Deshacer",
+            label: "Deshacer el dictado",
+            action: #selector(undoTapped)
+        )
+        styleAction(
+            openAppButton,
+            title: "Abrir Globo",
+            label: "Abrir la app Globo",
+            action: #selector(openAppTapped)
+        )
+
+        let status = UIStackView(arrangedSubviews: [statusLabel, undoButton, openAppButton])
+        status.axis = .horizontal
+        status.alignment = .center
+        status.spacing = 6
+
         let keys = UIStackView(arrangedSubviews: [
             cancelButton, languageButton, doneButton, deleteButton, returnButton, globeButton
         ])
@@ -158,7 +220,7 @@ final class KeyboardView: UIView {
         keys.spacing = 8
         keys.setContentHuggingPriority(.required, for: .vertical)
 
-        let column = UIStackView(arrangedSubviews: [statusLabel, middle, keys])
+        let column = UIStackView(arrangedSubviews: [status, middle, keys])
         column.axis = .vertical
         column.alignment = .fill
         column.spacing = 10
@@ -166,24 +228,57 @@ final class KeyboardView: UIView {
         addSubview(column)
 
         globeButton.isHidden = !showsGlobe
+        applyReturnKey()
 
-        var constraints: [NSLayoutConstraint] = [
+        // Los cuatro márgenes son positivos: los de salida se anclan al revés para que
+        // `setCompact` pueda compartir un único valor sin invertir el signo de dos.
+        let insets = [
             column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            column.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            trailingAnchor.constraint(equalTo: column.trailingAnchor, constant: 10),
             column.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
-            statusLabel.heightAnchor.constraint(equalToConstant: 20),
-            middle.heightAnchor.constraint(greaterThanOrEqualToConstant: 56),
-            keys.heightAnchor.constraint(equalToConstant: 52),
+            bottomAnchor.constraint(equalTo: column.bottomAnchor, constant: 10)
+        ]
+        let middleMinHeight = middle.heightAnchor.constraint(greaterThanOrEqualToConstant: 56)
+        let keysHeight = keys.heightAnchor.constraint(equalToConstant: 52)
+        let meterHeight = meter.heightAnchor.constraint(equalToConstant: 52)
+        self.column = column
+        self.columnInsets = insets
+        self.middleMinHeight = middleMinHeight
+        self.keysHeight = keysHeight
+        self.meterHeight = meterHeight
+
+        var constraints: [NSLayoutConstraint] = insets + [
+            status.heightAnchor.constraint(equalToConstant: 24),
+            middleMinHeight,
+            keysHeight,
             cancelButton.widthAnchor.constraint(equalToConstant: 44),
             languageButton.widthAnchor.constraint(equalToConstant: 44),
             deleteButton.widthAnchor.constraint(equalToConstant: 44),
             returnButton.widthAnchor.constraint(equalToConstant: 44),
             globeButton.widthAnchor.constraint(equalToConstant: 44),
-            doneButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 88)
+            doneButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 88),
+            undoButton.widthAnchor.constraint(equalToConstant: 68),
+            openAppButton.widthAnchor.constraint(equalToConstant: 84),
+            undoButton.heightAnchor.constraint(equalToConstant: 22),
+            openAppButton.heightAnchor.constraint(equalToConstant: 22)
         ]
-        constraints.append(meter.heightAnchor.constraint(equalToConstant: 52))
+        constraints.append(meterHeight)
         NSLayoutConstraint.activate(constraints)
+    }
+
+    /// La pastilla de una acción de la línea de estado (Deshacer, Abrir Globo): pequeña, a
+    /// la derecha del texto y escondida hasta que la máquina diga que viene al caso.
+    private func styleAction(_ button: UIButton, title: String, label: String, action: Selector) {
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.setTitle(title, for: .normal)
+        button.setTitleColor(.label, for: .normal)
+        button.titleLabel?.font = .preferredFont(forTextStyle: .caption1)
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.backgroundColor = .tertiarySystemFill
+        button.layer.cornerRadius = 8
+        button.accessibilityLabel = label
+        button.isHidden = true
+        button.addTarget(self, action: action, for: .touchUpInside)
     }
 
     private func style(_ button: UIButton, image: String? = nil, label: String) {
@@ -196,6 +291,31 @@ final class KeyboardView: UIView {
             button.imageView?.contentMode = .scaleAspectFit
         }
         button.accessibilityLabel = label
+    }
+
+    /// La tecla de retorno enseña lo que hará el campo; el toque siempre escribe un salto de
+    /// línea, que es lo que el campo entiende como su tecla de retorno.
+    private func applyReturnKey() {
+        let key = Self.returnKey(for: returnKeyType)
+        returnButton.setImage(UIImage(systemName: key.symbol) ?? UIImage(systemName: "return"), for: .normal)
+        returnButton.accessibilityLabel = key.label
+    }
+
+    private static func returnKey(for type: UIReturnKeyType) -> (symbol: String, label: String) {
+        switch type {
+        case .go: return ("arrow.right", "Ir")
+        case .google: return ("magnifyingglass", "Buscar en Google")
+        case .join: return ("arrow.merge", "Unir")
+        case .next: return ("arrow.turn.down.right", "Siguiente")
+        case .route: return ("map", "Ruta")
+        case .search: return ("magnifyingglass", "Buscar")
+        case .send: return ("paperplane", "Enviar")
+        case .yahoo: return ("magnifyingglass", "Buscar en Yahoo")
+        case .done: return ("checkmark", "Listo")
+        case .emergencyCall: return ("phone.fill", "Llamada de emergencia")
+        case .continue: return ("arrow.right.circle", "Continuar")
+        default: return ("return", "Salto de línea")
+        }
     }
 
     private func schedule(_ interval: TimeInterval, repeats: Bool, _ block: @escaping () -> Void) -> Timer {
@@ -220,6 +340,14 @@ final class KeyboardView: UIView {
 
     @objc private func languageTapped() {
         onLanguage?()
+    }
+
+    @objc private func undoTapped() {
+        onUndo?()
+    }
+
+    @objc private func openAppTapped() {
+        onOpenApp?()
     }
 
     @objc private func deleteTouchedDown() {

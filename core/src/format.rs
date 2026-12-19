@@ -343,6 +343,66 @@ pub fn format(
     text
 }
 
+/// Términos propios, ya formateado el texto: Apple escribe «quod» o «citius» donde va
+/// «Quod» o «CiTIUS». `vocabulary` trae una línea por término, «de=cómo se escribe» o solo
+/// «Palabra», que únicamente arregla las mayúsculas. Se mira sin distinguir mayúsculas y
+/// solo la palabra entera; una línea vacía o sin nada a la derecha no hace nada.
+pub fn replace_terms(text: &str, vocabulary: &str) -> String {
+    let terms = parse_terms(vocabulary);
+    if terms.is_empty() || text.is_empty() {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut word = String::new();
+    for character in text.chars() {
+        if character.is_alphanumeric() {
+            word.push(character);
+        } else {
+            flush_term(&mut out, &mut word, &terms);
+            out.push(character);
+        }
+    }
+    flush_term(&mut out, &mut word, &terms);
+    out
+}
+
+/// Pares (en minúsculas lo que llega, cómo se escribe) en el orden en que se leen.
+fn parse_terms(vocabulary: &str) -> Vec<(String, String)> {
+    let mut terms: Vec<(String, String)> = Vec::new();
+    for line in vocabulary.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let (from, to) = match line.split_once('=') {
+            Some((from, to)) => (from.trim(), to.trim()),
+            None => (line, line),
+        };
+        if from.is_empty() || to.is_empty() {
+            continue;
+        }
+        let from = from.to_lowercase();
+        // El primero manda: dos líneas para el mismo término no se pisan.
+        if !terms.iter().any(|(known, _)| *known == from) {
+            terms.push((from, to.to_string()));
+        }
+    }
+    terms
+}
+
+/// Escribe la palabra que toca, con su forma propia si está en la lista.
+fn flush_term(out: &mut String, word: &mut String, terms: &[(String, String)]) {
+    if word.is_empty() {
+        return;
+    }
+    let lower = word.to_lowercase();
+    match terms.iter().find(|(from, _)| *from == lower) {
+        Some((_, to)) => out.push_str(to),
+        None => out.push_str(word),
+    }
+    word.clear();
+}
+
 /// Tabla de nombres del idioma y si hay que abrir las preguntas y exclamaciones.
 #[derive(Clone, Copy)]
 struct Names {
@@ -810,6 +870,9 @@ mod tests {
     /// Contexto que deja el texto en mitad de una frase: sin mayúscula y sin espacio delante.
     const MID: &str = "Y digo ";
 
+    /// Los términos propios por defecto (docs/SPEC.md, «Términos propios»).
+    const VOCABULARY: &str = "Quod\nCatala\nBadulaque\nCiTIUS\nOSIX\nGlobo";
+
     fn es(input: &str) -> String {
         format(input, "es-ES", MID, "", true)
     }
@@ -1211,6 +1274,76 @@ mod tests {
             "hola , adiós"
         );
         assert_eq!(format("hola coma", "es-ES", MID, "", false), "hola coma");
+    }
+
+    #[test]
+    fn own_terms_get_their_spelling() {
+        let cases = [
+            ("hablamos de quod ayer", "hablamos de Quod ayer"),
+            ("el catala de badulaque", "el Catala de Badulaque"),
+            ("en osix y en globo", "en OSIX y en Globo"),
+            ("QUOD en mayúsculas", "Quod en mayúsculas"),
+            ("¿quod?", "¿Quod?"),
+            ("(osix)", "(OSIX)"),
+            ("osix_beta y quod-2", "OSIX_beta y Quod-2"),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(
+                replace_terms(input, VOCABULARY),
+                expected,
+                "entrada {input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn own_terms_need_the_whole_word() {
+        assert_eq!(
+            replace_terms("quodx y osixbeta", VOCABULARY),
+            "quodx y osixbeta"
+        );
+        // La lista es literal: sin la tilde no es el mismo término.
+        assert_eq!(replace_terms("el cítius", "citius=CiTIUS"), "el cítius");
+    }
+
+    #[test]
+    fn own_terms_can_say_how_apple_hears_them() {
+        let vocabulary = "cuod=Quod\ncatalá=Catala\nsitis=CiTIUS";
+        assert_eq!(
+            replace_terms("cuod y catalá y sitis", vocabulary),
+            "Quod y Catala y CiTIUS"
+        );
+        assert_eq!(replace_terms("CUOD", vocabulary), "Quod");
+    }
+
+    #[test]
+    fn own_terms_trim_spaces_and_keep_the_first_line() {
+        assert_eq!(replace_terms("quod", " quod = Quod \n"), "Quod");
+        assert_eq!(replace_terms("quod", "quod=Uno\nquod=Dos"), "Uno");
+    }
+
+    #[test]
+    fn broken_vocabulary_does_nothing() {
+        for vocabulary in ["", "\n\n   \n", "=Quod", "quod=", "=", "   =   "] {
+            assert_eq!(
+                replace_terms("hola quod", vocabulary),
+                "hola quod",
+                "vocabulario {vocabulary:?}"
+            );
+        }
+        assert_eq!(replace_terms("", VOCABULARY), "");
+    }
+
+    #[test]
+    fn own_terms_keep_accents_and_emoji() {
+        assert_eq!(
+            replace_terms("la mañana del ñandú 🙂", "ñandú=Ñandú"),
+            "la mañana del Ñandú 🙂"
+        );
+        assert_eq!(
+            replace_terms("mañana y ñandú", "ñandú\nmañana"),
+            "mañana y ñandú"
+        );
     }
 
     #[test]

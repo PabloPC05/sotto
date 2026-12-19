@@ -106,6 +106,12 @@ Salida: lo que se inserta. Reglas, en este orden:
    línea, `( ¿ ¡ « " '` ni `/`, y el texto no empieza por `, . ; : ? ! …`.
 5. Espacio detrás si `context_after` empieza por letra o número.
 6. Si después de todo queda vacío o solo signos sin letras ni números, devolver "".
+7. Términos propios (`vocabulary`), lo último: una línea por término, `como_se_oye=cómo se
+   escribe` (`cuod=Quod`) o solo la palabra escrita bien (`CiTIUS`), que únicamente arregla
+   las mayúsculas. Se mira sin distinguir mayúsculas y solo a la palabra entera: `quod`
+   pasa a «Quod» y «quodlibet» no se toca. Vacío, NULL, líneas en blanco o sin nada a la
+   derecha no hacen nada, y si dos líneas nombran el mismo término manda la primera. Los
+   términos por defecto están en la tabla de ajustes compartidos.
 
 Pruebas de tabla para cada regla y cada salvaguarda, en los dos idiomas, con cadenas
 con tildes, ñ, emoji y saltos de línea.
@@ -140,11 +146,14 @@ extensión: memoria). Límite de memoria de un teclado: unos 60-90 MB; mantenerl
 
 ### Interfaz
 
-Alto fijo de unos 200 pt, colores del sistema (claro y oscuro), textos en español.
+Alto fijo de 200 pt en vertical y 156 pt en horizontal (`verticalSizeClass == .compact`),
+donde encoge el aire alrededor y las teclas para que el contenido siga cabiendo. Colores
+del sistema (claro y oscuro), textos en español.
 
 - Arriba: una línea con lo que va entendiendo (texto provisional en gris, se corta por
   la izquierda si no cabe) o el mensaje de estado («Abriendo micro…», «Escuchando»,
-  «Transcribiendo…», «No te he oído», el error).
+  «Transcribiendo…», «No te he oído», el error). A su derecha, cuando toca, una pastilla
+  «Deshacer» (ver abajo) o «Abrir Globo» (ver «Abrir Globo»).
 - Centro: medidor de nivel (unas barras o un círculo que late con `globo_audio_level`,
   a 30 fps como mucho con `CADisplayLink`) y el tiempo `0:07`.
 - Abajo: ✕ (cancelar), ✓ grande (terminar e insertar), ⌫ (borrar, se repite si se
@@ -169,7 +178,8 @@ esencial:
   concede solo `.microphone`.
 - La página: `getUserMedia({audio: {channelCount: 1, echoCancellation: false,
   noiseSuppression: false, autoGainControl: false}})`, `AudioContext({sampleRate: 16000})`,
-  `ScriptProcessor` de 1024 muestras, Float32 → Int16, base64, y `postMessage` por un
+  `ScriptProcessor` de 2048 muestras (con 1024, a 48 kHz tocaba base64 y `postMessage`
+  cada 21 ms), Float32 → Int16, base64, y `postMessage` por un
   `WKScriptMessageHandler` (`{type: "started"}`, `{type: "pcm", data}`,
   `{type: "error", message}`, `{type: "stopped"}`). Al parar, `track.stop()` en todas
   las pistas para que se apague el punto naranja.
@@ -195,18 +205,59 @@ dispositivo. Referencia de uso en hex: `ios/HEXKeyboard/AppleLiveTranscriber.swi
 - `SpeechTranscriber(locale:transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [])`
   con el locale del ajuste (`SpeechTranscriber.supportedLocale(equivalentTo:)`). Si
   `SpeechTranscriber.isAvailable` es false o no soporta el idioma, `DictationTranscriber`.
+- El idioma se reserva con `AssetInventory.reserve` en el propio teclado, antes de mirar
+  `status`, y se apunta para no repetirlo: la reserva es de cada bundle, así que no basta
+  con la que hizo la app y, sin la del teclado, `status` sigue diciendo `downloadable`
+  aunque el modelo esté descargado.
 - En START_CAPTURE se crea el analizador y su `AsyncStream<AnalyzerInput>`; cada búfer
   se convierte de Int16 16 kHz mono a `SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith:)`
-  con `AVAudioConverter` y se mete al stream. Los resultados provisionales van a la
-  línea de arriba; los finales se van acumulando.
-- En STOP_CAPTURE: `finish()` del stream, `finalizeAndFinishThroughEndOfInput()`, y con
-  el texto final acumulado: vacío → TRANSCRIPT_EMPTY; si no → `globo_format` con
+  con `AVAudioConverter` y se mete al stream. Si ese formato no llega (con
+  `DictationTranscriber`, por ejemplo) se prueba con Float32 al ritmo de entrada y decide
+  `prepareToAnalyze(in:)`. Los términos propios (los de la regla 7) van de contexto con
+  `AnalysisContext.contextualStrings[.general]` y `setContext`. Los resultados
+  provisionales van a la línea de arriba; los finales se van acumulando.
+- En STOP_CAPTURE: se vacía el conversor pidiéndole `.endOfStream` (con remuestreo guarda
+  los últimos milisegundos dentro y la última sílaba se quedaría sin transcribir),
+  `finish()` del stream, `finalizeAndFinishThroughEndOfInput()`, y con el texto final
+  acumulado: vacío → TRANSCRIPT_EMPTY; si no → `globo_format` con
   `documentContextBeforeInput`/`AfterInput` → TRANSCRIPT_READY → la acción INSERT_TEXT
   hace `textDocumentProxy.insertText`.
 - En DISCARD: cancelar la tarea del analizador y tirar lo acumulado.
 - Si el modelo del idioma no está instalado (`AssetInventory.status`), CAPTURE_FAILED
   con «Abre Globo para descargar el español» (la descarga se hace en la app).
 - Nada de audio a disco ni a la red.
+
+### Memoria
+
+Un teclado vive en unos 60-90 MB y iOS lo mata por Jetsam sin avisar: aparece otro teclado
+a mitad del dictado. Antes de arrancar la captura, `MemoryGuard` mira
+`os_proc_available_memory()` (`ios/GloboKeyboard/MemoryGuard.swift`; la función llega a
+Swift por el bridging header `GloboKeyboard/Bridging.h` porque no entra con `import os`):
+
+- 32 MB con la página aún sin cargar, que es lo que cuesta el proceso de WebKit y el
+  analizador a la vez.
+- 24 MB si el web view ya está cargado: su proceso ya está pagado y solo falta el analizador.
+
+Sin margen no se pide el micro ni se levanta el analizador: ERROR con «Poca memoria libre
+para dictar. Abre Globo y prueba otra vez.» y la acción de abrir Globo. Si el sistema no da
+el dato (0), se deja pasar: mejor intentarlo que negar el dictado.
+
+### Abrir Globo
+
+La app registra el esquema `globo` (`CFBundleURLTypes` en `ios/Globo/Info.plist`). Cuando el
+fallo del teclado se arregla en la app —micrófono, idioma sin descargar, memoria— y hay
+Acceso completo, la línea de estado enseña «Abrir Globo» y abre `globo://`. Una extensión
+no tiene abridor de URLs: `extensionContext.open` no hace nada; se llama a
+`openURL:options:completionHandler:` por el runtime, desde la `UIApplication` del final de
+la cadena de `UIResponder`, como hex (`ios/HEXKeyboard/ContainingAppOpener.swift`, MIT).
+
+### Deshacer
+
+El último dictado insertado se guarda con su texto. Mientras el teclado siga abierto y el
+campo lo tenga justo detrás del cursor (`documentContextBeforeInput`), la línea de estado
+enseña «Deshacer» y lo borra exactamente: `deleteBackward()` una vez por carácter. Si el
+campo no lo enseña, si ya no está ahí o si se cambió de teclado, no hay deshacer: nunca se
+borra algo que no haya puesto Globo.
 
 ## App contenedora (`ios/Globo/`)
 
@@ -236,6 +287,7 @@ cada `viewWillAppear` (con Acceso completo puede leer el App Group).
 | `returnAfterInsert` | Bool | true |
 | `silenceStopMs` | Int | 0 (no corta solo) |
 | `spokenPunctuation` | Bool | true |
+| `vocabulary` | String | `Quod`, `Catala`, `Badulaque`, `CiTIUS`, `OSIX` y `Globo`, uno por línea (ver «Términos propios»; todavía sin pantalla en la app) |
 
 Además, `microphoneAllowed` (Bool), que no es un ajuste: la app lo pone a true al conceder
 el micrófono. Dentro de un teclado, `recordPermission` devuelve lo que el proceso leyó al

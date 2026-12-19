@@ -25,14 +25,22 @@ final class Transcriber {
         case empty
     }
 
+    /// Un fallo del dictado y si se arregla en la app Globo (descargar el idioma, el micro).
+    struct Failure {
+        let message: String
+        var fixableInApp = false
+    }
+
     /// Lo que va entendiendo: finales y provisional, para la línea de arriba.
     var onLive: ((LiveLine) -> Void)?
     /// El modelo no está, el idioma no vale o el analizador falla.
-    var onFailure: ((String) -> Void)?
+    var onFailure: ((Failure) -> Void)?
     /// Solo después de `finish()`.
     var onOutcome: ((Outcome) -> Void)?
 
-    private let inputFormat: AVAudioFormat
+    private var inputFormat: AVAudioFormat
+    /// Los términos propios, como contexto del analizador: tiende a escribirlos así.
+    private let terms: [String]
     private let input: AsyncStream<AnalyzerInput>
     private let continuation: AsyncStream<AnalyzerInput>.Continuation
     private var analyzer: SpeechAnalyzer?
@@ -40,6 +48,7 @@ final class Transcriber {
     private var converter: AVAudioConverter?
     private var setup: Task<Void, Never>?
     private var reading: Task<Void, Never>?
+    private var deadline: Task<Void, Never>?
     private var pending: [Data] = []
     private var finals: [String] = []
     private var fedFrames: AVAudioFramePosition = 0
@@ -49,7 +58,11 @@ final class Transcriber {
     private var cancelled = false
     private var failed = false
 
-    init?(locale: Locale, sampleRate: Double) {
+    /// Lo que se espera al analizador para cerrar antes de entregar lo que hubiera: el teclado
+    /// no puede quedarse en «Transcribiendo…».
+    private static let finishTimeout: Duration = .seconds(5)
+
+    init?(locale: Locale, sampleRate: Double, terms: [String] = []) {
         guard let format = AVAudioFormat(
             commonFormat: .pcmFormatInt16,
             sampleRate: sampleRate,
@@ -59,6 +72,7 @@ final class Transcriber {
             return nil
         }
         inputFormat = format
+        self.terms = terms
         // Sin límite: la máquina no deja grabar más de 120 s y el peor caso son unos pocos MB.
         // Un tope como `.bufferingNewest(64)` tiraría audio si el analizador se atrasa.
         (input, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self, bufferingPolicy: .unbounded)
@@ -73,6 +87,31 @@ final class Transcriber {
             return
         }
         feed(data)
+    }
+
+    /// Cambia el ritmo del audio que entra sin tocar el `SpeechAnalyzer`, que tarda en
+    /// prepararse: solo se rehace el conversor contra el formato que pide el analizador.
+    /// Si aún no hay formato del analizador, el nuevo ritmo se usará al arrancar.
+    func updateSampleRate(_ rate: Double) {
+        guard !cancelled, !finished, rate > 0, rate != inputFormat.sampleRate else { return }
+        guard let format = AVAudioFormat(
+            commonFormat: .pcmFormatInt16,
+            sampleRate: rate,
+            channels: 1,
+            interleaved: true
+        ) else {
+            return
+        }
+        inputFormat = format
+        if !started {
+            // Lo guardado está al ritmo viejo: con el formato nuevo se leería mal.
+            pending = []
+        }
+        guard let analyzerFormat else { return }
+        guard prepareConverter(to: analyzerFormat) else {
+            fail("No he podido preparar el conversor de audio.")
+            return
+        }
     }
 
     /// Cierra el micro: los resultados finales llegarán a `onOutcome`. Si el analizador aún
@@ -95,6 +134,7 @@ final class Transcriber {
         continuation.finish()
         setup?.cancel()
         reading?.cancel()
+        deadline?.cancel()
         pending = []
         if let analyzer {
             Task { await analyzer.cancelAndFinishNow() }
@@ -118,14 +158,23 @@ final class Transcriber {
             case .installed:
                 break
             case .downloadable:
-                self.fail("Abre Globo para descargar el idioma.")
+                self.fail("Abre Globo para descargar el idioma.", fixableInApp: true)
                 return
             case .unsupported:
                 self.fail("Apple no reconoce este idioma en este iPhone.")
                 return
             }
             guard !self.cancelled else { return }
-            guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module.raw]) else {
+            // `bestAvailableAudioFormat` puede no dar nada (con `DictationTranscriber`, por
+            // ejemplo). Se prueba entonces con Float32 al ritmo de entrada: el analizador lo
+            // acepta o lo rechaza en `prepareToAnalyze(in:)`, y ahí ya hay un error que enseñar.
+            let best = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module.raw])
+            guard let format = best ?? AVAudioFormat(
+                commonFormat: .pcmFormatFloat32,
+                sampleRate: self.inputFormat.sampleRate,
+                channels: 1,
+                interleaved: false
+            ) else {
                 self.fail("No hay un formato de audio compatible.")
                 return
             }
@@ -143,16 +192,36 @@ final class Transcriber {
                 await analyzer.cancelAndFinishNow()
                 return
             }
+            // Si el audio ya va al ritmo del analizador no hay conversor; si no, tiene que
+            // salir: sin él el audio no se podría leer y el analizador se quedaría mudo.
+            guard self.prepareConverter(to: format) else {
+                await analyzer.cancelAndFinishNow()
+                self.fail("No he podido preparar el conversor de audio.")
+                return
+            }
             self.analyzer = analyzer
             self.analyzerFormat = format
-            self.converter = format == self.inputFormat ? nil : AVAudioConverter(from: self.inputFormat, to: format)
             self.reading = Task { [weak self] in
                 await self?.consume(module)
+            }
+            // Los términos propios, como contexto del reconocedor: así los escribe bien
+            // más veces antes de la sustitución del núcleo.
+            if !self.terms.isEmpty {
+                let context = AnalysisContext()
+                context.contextualStrings[.general] = self.terms
+                try? await analyzer.setContext(context)
             }
             do {
                 try await analyzer.start(inputSequence: input)
             } catch {
                 self.fail("No he podido empezar a transcribir.")
+                return
+            }
+            // Puede haberse fallado mientras arrancaba: `fail` ya cerró el analizador.
+            guard !self.failed else { return }
+            // Se ha cerrado mientras arrancaba: no se vacía lo guardado ni se entrega nada.
+            guard !self.cancelled else {
+                await analyzer.cancelAndFinishNow()
                 return
             }
             self.started = true
@@ -189,7 +258,7 @@ final class Transcriber {
     }
 
     private func receive(_ text: String, isFinal: Bool) {
-        guard !cancelled, !failed else { return }
+        guard !cancelled, !failed, !delivered else { return }
         if isFinal {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
@@ -211,6 +280,20 @@ final class Transcriber {
     }
 
     // MARK: - Audio y final
+
+    /// Prepara el conversor hacia el formato del analizador. Si el audio ya va a ese ritmo
+    /// sobra; devuelve `false` cuando los formatos difieren y `AVAudioConverter` no lo monta.
+    private func prepareConverter(to format: AVAudioFormat) -> Bool {
+        guard format != inputFormat else {
+            converter = nil
+            return true
+        }
+        guard let converter = AVAudioConverter(from: inputFormat, to: format) else {
+            return false
+        }
+        self.converter = converter
+        return true
+    }
 
     private func feed(_ data: Data) {
         let frames = data.count / MemoryLayout<Int16>.size
@@ -242,16 +325,49 @@ final class Transcriber {
         continuation.yield(AnalyzerInput(buffer: buffer, bufferStartTime: start))
     }
 
+    /// Con remuestreo (48 kHz -> 16 kHz) el conversor guarda los últimos milisegundos dentro:
+    /// se le pide el resto o la última sílaba se queda sin transcribir. Hex lo hace igual:
+    /// ios/HEXKeyboard/AppleLiveTranscriber.swift (MIT).
+    private func flushConverter() {
+        guard let converter, let format = analyzerFormat else { return }
+        guard let converted = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024) else { return }
+        var error: NSError?
+        converter.convert(to: converted, error: &error) { _, status in
+            status.pointee = .endOfStream
+            return nil
+        }
+        guard error == nil, converted.frameLength > 0 else { return }
+        let start = CMTime(value: fedFrames, timescale: CMTimeScale(format.sampleRate))
+        fedFrames += AVAudioFramePosition(converted.frameLength)
+        continuation.yield(AnalyzerInput(buffer: converted, bufferStartTime: start))
+    }
+
     /// Cierra el stream (nada más entra) y pide al analizador que termine con lo que tiene.
+    /// Pasado `finishTimeout` se entrega lo ya entendido y se corta el resto, para que el
+    /// teclado no se quede colgado en «Transcribiendo…» si el analizador no cierra.
     private func finishNow() {
+        flushConverter()
         continuation.finish()
         guard let analyzer else {
             deliver()
             return
         }
+        let reading = self.reading
+        deadline = Task { [weak self] in
+            try? await Task.sleep(for: Self.finishTimeout)
+            guard !Task.isCancelled else { return }
+            guard let self, !self.delivered, !self.cancelled, !self.failed else { return }
+            // Se suelta antes de entregar para que `deliver` no cancele esta misma tarea.
+            self.deadline = nil
+            // Primero lo entendido: cerrar el analizador despierta la lectura con un error
+            // y, ya entregado, no debe llegar al teclado.
+            self.deliver()
+            reading?.cancel()
+            await analyzer.cancelAndFinishNow()
+        }
         Task { [weak self] in
             try? await analyzer.finalizeAndFinishThroughEndOfInput()
-            if let reading = self?.reading {
+            if let reading {
                 await reading.value
             }
             self?.deliver()
@@ -261,6 +377,8 @@ final class Transcriber {
     private func deliver() {
         guard !cancelled, !failed, !delivered else { return }
         delivered = true
+        deadline?.cancel()
+        deadline = nil
         let text = Self.joined(finals)
         onOutcome?(text.isEmpty ? .empty : .text(text))
     }
@@ -287,17 +405,19 @@ final class Transcriber {
         return (last.isLetter || last.isNumber) && (first.isLetter || first.isNumber)
     }
 
-    private func fail(_ message: String) {
-        guard !cancelled, !failed else { return }
+    private func fail(_ message: String, fixableInApp: Bool = false) {
+        // Ya entregado, un fallo de cierre no es del usuario: se calla.
+        guard !cancelled, !failed, !delivered else { return }
         failed = true
         setup?.cancel()
         reading?.cancel()
+        deadline?.cancel()
         if let analyzer {
             Task { await analyzer.cancelAndFinishNow() }
         }
         let report = onFailure
         onFailure = nil
-        report?(message)
+        report?(Failure(message: message, fixableInApp: fixableInApp))
     }
 }
 
