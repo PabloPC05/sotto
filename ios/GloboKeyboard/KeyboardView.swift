@@ -10,6 +10,18 @@ final class KeyboardView: UIView {
     var onDelete: (() -> Void)?
     var onReturn: (() -> Void)?
     var onLanguage: (() -> Void)?
+    var onUndo: (() -> Void)?
+    var onOpenApp: (() -> Void)?
+
+    /// Deshacer el último dictado: solo mientras su texto siga donde se insertó.
+    var showsUndo = false {
+        didSet { undoButton.isHidden = !showsUndo }
+    }
+
+    /// «Abrir Globo»: solo cuando el fallo se arregla en la app y hay Acceso completo.
+    var showsOpenApp = false {
+        didSet { openAppButton.isHidden = !showsOpenApp }
+    }
 
     /// La tecla de retorno copia la del campo donde se escribe (`returnKeyType`).
     var returnKeyType: UIReturnKeyType = .default {
@@ -27,6 +39,8 @@ final class KeyboardView: UIView {
     }
 
     private let statusLabel = UILabel()
+    private let undoButton = UIButton(type: .system)
+    private let openAppButton = UIButton(type: .system)
     private let timeLabel = UILabel()
     private let meter = LevelMeterView(frame: .zero)
     private let cancelButton = UIButton(type: .system)
@@ -178,6 +192,26 @@ final class KeyboardView: UIView {
         middle.alignment = .center
         middle.spacing = 12
 
+        // La línea de estado lleva a su derecha las acciones que caben ahí: deshacer el
+        // último dictado y abrir Globo cuando el fallo se arregla en la app.
+        styleAction(
+            undoButton,
+            title: "Deshacer",
+            label: "Deshacer el dictado",
+            action: #selector(undoTapped)
+        )
+        styleAction(
+            openAppButton,
+            title: "Abrir Globo",
+            label: "Abrir la app Globo",
+            action: #selector(openAppTapped)
+        )
+
+        let status = UIStackView(arrangedSubviews: [statusLabel, undoButton, openAppButton])
+        status.axis = .horizontal
+        status.alignment = .center
+        status.spacing = 6
+
         let keys = UIStackView(arrangedSubviews: [
             cancelButton, languageButton, doneButton, deleteButton, returnButton, globeButton
         ])
@@ -186,7 +220,7 @@ final class KeyboardView: UIView {
         keys.spacing = 8
         keys.setContentHuggingPriority(.required, for: .vertical)
 
-        let column = UIStackView(arrangedSubviews: [statusLabel, middle, keys])
+        let column = UIStackView(arrangedSubviews: [status, middle, keys])
         column.axis = .vertical
         column.alignment = .fill
         column.spacing = 10
@@ -214,7 +248,7 @@ final class KeyboardView: UIView {
         self.meterHeight = meterHeight
 
         var constraints: [NSLayoutConstraint] = insets + [
-            statusLabel.heightAnchor.constraint(equalToConstant: 20),
+            status.heightAnchor.constraint(equalToConstant: 24),
             middleMinHeight,
             keysHeight,
             cancelButton.widthAnchor.constraint(equalToConstant: 44),
@@ -222,10 +256,29 @@ final class KeyboardView: UIView {
             deleteButton.widthAnchor.constraint(equalToConstant: 44),
             returnButton.widthAnchor.constraint(equalToConstant: 44),
             globeButton.widthAnchor.constraint(equalToConstant: 44),
-            doneButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 88)
+            doneButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 88),
+            undoButton.widthAnchor.constraint(equalToConstant: 68),
+            openAppButton.widthAnchor.constraint(equalToConstant: 84),
+            undoButton.heightAnchor.constraint(equalToConstant: 22),
+            openAppButton.heightAnchor.constraint(equalToConstant: 22)
         ]
         constraints.append(meterHeight)
         NSLayoutConstraint.activate(constraints)
+    }
+
+    /// La pastilla de una acción de la línea de estado (Deshacer, Abrir Globo): pequeña, a
+    /// la derecha del texto y escondida hasta que la máquina diga que viene al caso.
+    private func styleAction(_ button: UIButton, title: String, label: String, action: Selector) {
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.setTitle(title, for: .normal)
+        button.setTitleColor(.label, for: .normal)
+        button.titleLabel?.font = .preferredFont(forTextStyle: .caption1)
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.backgroundColor = .tertiarySystemFill
+        button.layer.cornerRadius = 8
+        button.accessibilityLabel = label
+        button.isHidden = true
+        button.addTarget(self, action: action, for: .touchUpInside)
     }
 
     private func style(_ button: UIButton, image: String? = nil, label: String) {
@@ -287,6 +340,14 @@ final class KeyboardView: UIView {
 
     @objc private func languageTapped() {
         onLanguage?()
+    }
+
+    @objc private func undoTapped() {
+        onUndo?()
+    }
+
+    @objc private func openAppTapped() {
+        onOpenApp?()
     }
 
     @objc private func deleteTouchedDown() {

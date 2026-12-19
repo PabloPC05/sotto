@@ -25,14 +25,22 @@ final class Transcriber {
         case empty
     }
 
+    /// Un fallo del dictado y si se arregla en la app Globo (descargar el idioma, el micro).
+    struct Failure {
+        let message: String
+        var fixableInApp = false
+    }
+
     /// Lo que va entendiendo: finales y provisional, para la línea de arriba.
     var onLive: ((LiveLine) -> Void)?
     /// El modelo no está, el idioma no vale o el analizador falla.
-    var onFailure: ((String) -> Void)?
+    var onFailure: ((Failure) -> Void)?
     /// Solo después de `finish()`.
     var onOutcome: ((Outcome) -> Void)?
 
     private var inputFormat: AVAudioFormat
+    /// Los términos propios, como contexto del analizador: tiende a escribirlos así.
+    private let terms: [String]
     private let input: AsyncStream<AnalyzerInput>
     private let continuation: AsyncStream<AnalyzerInput>.Continuation
     private var analyzer: SpeechAnalyzer?
@@ -54,7 +62,7 @@ final class Transcriber {
     /// no puede quedarse en «Transcribiendo…».
     private static let finishTimeout: Duration = .seconds(5)
 
-    init?(locale: Locale, sampleRate: Double) {
+    init?(locale: Locale, sampleRate: Double, terms: [String] = []) {
         guard let format = AVAudioFormat(
             commonFormat: .pcmFormatInt16,
             sampleRate: sampleRate,
@@ -64,6 +72,7 @@ final class Transcriber {
             return nil
         }
         inputFormat = format
+        self.terms = terms
         // Sin límite: la máquina no deja grabar más de 120 s y el peor caso son unos pocos MB.
         // Un tope como `.bufferingNewest(64)` tiraría audio si el analizador se atrasa.
         (input, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self, bufferingPolicy: .unbounded)
@@ -149,14 +158,23 @@ final class Transcriber {
             case .installed:
                 break
             case .downloadable:
-                self.fail("Abre Globo para descargar el idioma.")
+                self.fail("Abre Globo para descargar el idioma.", fixableInApp: true)
                 return
             case .unsupported:
                 self.fail("Apple no reconoce este idioma en este iPhone.")
                 return
             }
             guard !self.cancelled else { return }
-            guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module.raw]) else {
+            // `bestAvailableAudioFormat` puede no dar nada (con `DictationTranscriber`, por
+            // ejemplo). Se prueba entonces con Float32 al ritmo de entrada: el analizador lo
+            // acepta o lo rechaza en `prepareToAnalyze(in:)`, y ahí ya hay un error que enseñar.
+            let best = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module.raw])
+            guard let format = best ?? AVAudioFormat(
+                commonFormat: .pcmFormatFloat32,
+                sampleRate: self.inputFormat.sampleRate,
+                channels: 1,
+                interleaved: false
+            ) else {
                 self.fail("No hay un formato de audio compatible.")
                 return
             }
@@ -185,6 +203,13 @@ final class Transcriber {
             self.analyzerFormat = format
             self.reading = Task { [weak self] in
                 await self?.consume(module)
+            }
+            // Los términos propios, como contexto del reconocedor: así los escribe bien
+            // más veces antes de la sustitución del núcleo.
+            if !self.terms.isEmpty {
+                let context = AnalysisContext()
+                context.contextualStrings[.general] = self.terms
+                try? await analyzer.setContext(context)
             }
             do {
                 try await analyzer.start(inputSequence: input)
@@ -300,10 +325,28 @@ final class Transcriber {
         continuation.yield(AnalyzerInput(buffer: buffer, bufferStartTime: start))
     }
 
+    /// Con remuestreo (48 kHz -> 16 kHz) el conversor guarda los últimos milisegundos dentro:
+    /// se le pide el resto o la última sílaba se queda sin transcribir. Hex lo hace igual:
+    /// ios/HEXKeyboard/AppleLiveTranscriber.swift (MIT).
+    private func flushConverter() {
+        guard let converter, let format = analyzerFormat else { return }
+        guard let converted = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024) else { return }
+        var error: NSError?
+        converter.convert(to: converted, error: &error) { _, status in
+            status.pointee = .endOfStream
+            return nil
+        }
+        guard error == nil, converted.frameLength > 0 else { return }
+        let start = CMTime(value: fedFrames, timescale: CMTimeScale(format.sampleRate))
+        fedFrames += AVAudioFramePosition(converted.frameLength)
+        continuation.yield(AnalyzerInput(buffer: converted, bufferStartTime: start))
+    }
+
     /// Cierra el stream (nada más entra) y pide al analizador que termine con lo que tiene.
     /// Pasado `finishTimeout` se entrega lo ya entendido y se corta el resto, para que el
     /// teclado no se quede colgado en «Transcribiendo…» si el analizador no cierra.
     private func finishNow() {
+        flushConverter()
         continuation.finish()
         guard let analyzer else {
             deliver()
@@ -362,7 +405,7 @@ final class Transcriber {
         return (last.isLetter || last.isNumber) && (first.isLetter || first.isNumber)
     }
 
-    private func fail(_ message: String) {
+    private func fail(_ message: String, fixableInApp: Bool = false) {
         // Ya entregado, un fallo de cierre no es del usuario: se calla.
         guard !cancelled, !failed, !delivered else { return }
         failed = true
@@ -374,7 +417,7 @@ final class Transcriber {
         }
         let report = onFailure
         onFailure = nil
-        report?(message)
+        report?(Failure(message: message, fixableInApp: fixableInApp))
     }
 }
 

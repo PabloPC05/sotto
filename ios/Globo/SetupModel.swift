@@ -138,7 +138,7 @@ final class SetupModel: ObservableObject {
         defer { installing = nil }
         models[language] = .downloading(0)
         do {
-            _ = try? await AssetInventory.reserve(locale: Locale(identifier: language))
+            await SpeechSupport.reserve(Locale(identifier: language))
             guard let request = try await AssetInventory.assetInstallationRequest(supporting: [module.raw]) else {
                 models[language] = .installed
                 return

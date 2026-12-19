@@ -50,6 +50,11 @@ typedef struct GloboFormatOptions {
     const char *context_before; // documentContextBeforeInput; NULL = campo vacío
     const char *context_after;  // documentContextAfterInput; NULL = nada detrás
     bool spoken_punctuation;    // "coma" -> ",", "nueva línea" -> "\n"...
+    // Términos propios: una línea por término, «de=cómo se escribe» o solo «Cómo se
+    // escribe» (que solo arregla las mayúsculas). Se aplica tras el formateo, sin
+    // distinguir mayúsculas y solo a la palabra entera. NULL o "" = ninguna. Se toleran
+    // líneas vacías y sin nada a la derecha; UTF-8 inválido se lee como "".
+    const char *vocabulary;
 } GloboFormatOptions;
 
 // Nunca devuelve NULL: "" si no hay nada que insertar. Se libera con globo_string_free.

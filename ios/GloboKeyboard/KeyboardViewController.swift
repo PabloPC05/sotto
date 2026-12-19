@@ -19,6 +19,10 @@ final class KeyboardViewController: UIInputViewController {
     private var pendingTranscript: String?
     private var captureRate: Double = 16_000
     private var captureStarted = false
+    /// El último dictado insertado, mientras siga donde se puso: se puede deshacer.
+    private var lastInsertion: String?
+    /// El fallo de ahora se arregla en la app Globo: se ofrece abrirla.
+    private var offersOpenApp = false
 
     private let maxDurationMs = 120_000
     private let noSpeechTimeoutMs = 8_000
@@ -61,6 +65,8 @@ final class KeyboardViewController: UIInputViewController {
         super.viewWillDisappear(animated)
         send(.disappear)
         stopDisplayLink()
+        // Al salir del teclado el campo puede ser otro: deshacer ya no tiene sentido.
+        lastInsertion = nil
     }
 
     override func viewDidLayoutSubviews() {
@@ -114,6 +120,8 @@ final class KeyboardViewController: UIInputViewController {
         ui.onDelete = { [weak self] in self?.textDocumentProxy.deleteBackward() }
         ui.onReturn = { [weak self] in self?.textDocumentProxy.insertText("\n") }
         ui.onLanguage = { [weak self] in self?.toggleLanguage() }
+        ui.onUndo = { [weak self] in self?.undoLastInsertion() }
+        ui.onOpenApp = { [weak self] in self?.openContainingApp() }
     }
 
     /// En horizontal el iPhone deja poco alto: el teclado pide 156 pt y aprieta la interfaz,
@@ -131,6 +139,9 @@ final class KeyboardViewController: UIInputViewController {
         ui.returnKeyType = textDocumentProxy.returnKeyType ?? .default
         ui.apply(state: state, status: statusText(for: state), live: liveLine, language: preferences.pill)
         ui.showsGlobe = needsInputModeSwitchKey
+        ui.showsUndo = canUndo
+        // Abrir la app solo vale con Acceso completo, que es lo que deja salir a una URL.
+        ui.showsOpenApp = offersOpenApp && state == .error && hasFullAccess
         if state != .recording {
             stopDisplayLink()
         }
@@ -179,8 +190,10 @@ final class KeyboardViewController: UIInputViewController {
 
     private func startCapture() {
         message = ""
+        offersOpenApp = false
         liveLine = .empty
         pendingTranscript = nil
+        lastInsertion = nil
         captureStarted = false
         captureRate = defaultCaptureRate
         transcriber?.cancel()
@@ -192,7 +205,13 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
         guard microphoneAllowed else {
-            failed("Abre Globo y permite el micrófono para dictar.")
+            failed("Abre Globo y permite el micrófono para dictar.", opensApp: true)
+            return
+        }
+        // Antes de levantar el analizador (y de que la página pida el micro): sin margen,
+        // iOS mata la extensión por Jetsam y el teclado desaparece a mitad del dictado.
+        guard MemoryGuard.canStart(webViewLoaded: capture?.isLoaded ?? false) else {
+            failed("Poca memoria libre para dictar. Abre Globo y prueba otra vez.", opensApp: true)
             return
         }
         guard let audio = makeAudio(rate: defaultCaptureRate) else {
@@ -255,7 +274,10 @@ final class KeyboardViewController: UIInputViewController {
             if notAllowed {
                 GloboSharedState.microphoneAllowed = false
             }
-            failed(notAllowed ? "Abre Globo y permite el micrófono para dictar." : reason)
+            failed(
+                notAllowed ? "Abre Globo y permite el micrófono para dictar." : reason,
+                opensApp: notAllowed
+            )
         case .processTerminated:
             if state == .starting || state == .recording {
                 failed("El audio se ha cortado. Prueba otra vez.")
@@ -307,7 +329,11 @@ final class KeyboardViewController: UIInputViewController {
     private func startTranscriber(rate: Double) {
         transcriber?.cancel()
         transcriber = nil
-        guard let transcriber = Transcriber(locale: preferences.locale, sampleRate: rate) else {
+        guard let transcriber = Transcriber(
+            locale: preferences.locale,
+            sampleRate: rate,
+            terms: preferences.vocabularyTerms
+        ) else {
             failed("No he podido preparar el reconocedor.")
             return
         }
@@ -316,9 +342,9 @@ final class KeyboardViewController: UIInputViewController {
             self.liveLine = line
             self.refresh()
         }
-        transcriber.onFailure = { [weak self, weak transcriber] reason in
+        transcriber.onFailure = { [weak self, weak transcriber] failure in
             guard let self, let transcriber, self.transcriber === transcriber else { return }
-            self.failed(reason)
+            self.failed(failure.message, opensApp: failure.fixableInApp)
         }
         transcriber.onOutcome = { [weak self, weak transcriber] outcome in
             guard let self, let transcriber, self.transcriber === transcriber else { return }
@@ -335,12 +361,14 @@ final class KeyboardViewController: UIInputViewController {
             send(.transcriptReady)
         case .empty:
             message = "No te he oído"
+            offersOpenApp = false
             send(.transcriptEmpty)
         }
     }
 
-    private func failed(_ reason: String) {
+    private func failed(_ reason: String, opensApp: Bool = false) {
         message = reason
+        offersOpenApp = opensApp
         liveLine = .empty
         switch state {
         case .starting, .recording:
@@ -362,10 +390,44 @@ final class KeyboardViewController: UIInputViewController {
             language: preferences.language,
             before: before,
             after: after,
-            spokenPunctuation: preferences.spokenPunctuation
+            spokenPunctuation: preferences.spokenPunctuation,
+            vocabulary: preferences.vocabulary
         )
         guard !text.isEmpty else { return }
         textDocumentProxy.insertText(text)
+        lastInsertion = text
+    }
+
+    /// ¿Sigue el último dictado justo detrás del cursor? Si el campo no deja mirar, no.
+    private var canUndo: Bool {
+        guard let insertion = lastInsertion, state == .idle else { return false }
+        return (textDocumentProxy.documentContextBeforeInput ?? "").hasSuffix(insertion)
+    }
+
+    /// Deshace el último dictado: borra exactamente lo que insertó, y solo si sigue ahí.
+    private func undoLastInsertion() {
+        guard let insertion = lastInsertion else { return }
+        let proxy = textDocumentProxy
+        guard (proxy.documentContextBeforeInput ?? "").hasSuffix(insertion) else {
+            lastInsertion = nil
+            refresh()
+            return
+        }
+        // Carácter a carácter: `insertText` metió el texto entero y `deleteBackward` quita una
+        // letra o un emoji completo, sin tocar lo que hubiera antes del dictado.
+        for _ in insertion {
+            proxy.deleteBackward()
+        }
+        lastInsertion = nil
+        message = "Dictado deshecho"
+        offersOpenApp = false
+        refresh()
+    }
+
+    /// «Abrir Globo»: el micrófono, el idioma y la memoria se arreglan en la app.
+    private func openContainingApp() {
+        guard hasFullAccess else { return }
+        ContainingApp.open(from: self)
     }
 
     // MARK: - Idioma
@@ -374,6 +436,7 @@ final class KeyboardViewController: UIInputViewController {
         preferences.language = preferences.otherLanguage
         preferences.save()
         message = ""
+        offersOpenApp = false
         liveLine = .empty
         guard state == .starting || state == .recording else {
             refresh()
