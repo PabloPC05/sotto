@@ -78,7 +78,9 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
         startWhenLoaded = false
         generation += 1
         guard let webView, loaded else { return }
-        webView.evaluateJavaScript("globoStop(\(generation))")
+        // `void`: `globoStop` no devuelve nada, pero envolverla deja la llamada igual que
+        // `globoStart` y WebKit no tiene que serializar ningún resultado.
+        webView.evaluateJavaScript("void globoStop(\(generation))")
     }
 
     /// Pide el micro a la página ya cargada; si aún se está cargando, lo pide al terminar.
@@ -88,7 +90,10 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
             return
         }
         startWhenLoaded = false
-        webView.evaluateJavaScript("globoStart(\(generation))") { [weak self] _, error in
+        // `globoStart` es `async` y devuelve una `Promise`: sin `void`, WebKit intenta pasar
+        // el resultado a Swift y en el iPhone falla con `WKErrorJavaScriptResultTypeIsUnsupported`.
+        let script = "void globoStart(\(generation))"
+        webView.evaluateJavaScript(script) { [weak self] _, error in
             guard let self, let error, self.generation == generation else { return }
             self.onEvent?(.failed(error.localizedDescription))
         }
