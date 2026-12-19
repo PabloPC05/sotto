@@ -735,23 +735,93 @@ fn tidy(text: &str) -> String {
             capital = false;
         }
         out.push(character);
+        // El punto de un dominio, una URL, un correo o una versión no separa frases.
+        let glued = inside_a_link(&chars, index);
         match character {
             '\n' => capital = true,
             '.' | '?' | '!' | '…' => {
-                if !is_decimal(&chars, index) {
+                if !is_decimal(&chars, index) && !glued {
                     capital = true;
                     if needs_space_after(&chars, index) {
                         out.push(' ');
                     }
                 }
             }
-            ',' | ';' | ':' if !is_decimal(&chars, index) && needs_space_after(&chars, index) => {
+            ',' | ';' | ':'
+                if !is_decimal(&chars, index) && !glued && needs_space_after(&chars, index) =>
+            {
                 out.push(' ');
             }
             _ => {}
         }
     }
     out
+}
+
+/// Extensiones que delatan un dominio. Se dejan fuera las que también son palabras
+/// corrientes («no», «se», «so», «my», «me», «it», «is», «in», «us», «to», «id»), para no
+/// dejar una frase sin su punto; «es» y «de» se quedan por ser las de casa.
+const TLDS: &[&str] = &[
+    "com", "org", "net", "edu", "gov", "mil", "int", "info", "biz", "name", "pro", "app", "dev",
+    "tech", "blog", "page", "site", "store", "shop", "online", "website", "space", "cloud",
+    "media", "news", "live", "email", "link", "design", "studio", "art", "bio", "io", "co", "gg",
+    "sh", "fm", "md", "tv", "cc", "xyz", "es", "de", "mx", "ar", "cl", "pe", "uy", "ve", "bo",
+    "py", "ec", "br", "pt", "fr", "uk", "ie", "nl", "be", "ch", "at", "fi", "dk", "pl", "cz", "gr",
+    "ru", "ua", "tr", "il", "za", "ng", "ke", "ca", "au", "nz", "jp", "cn", "kr", "tw", "hk", "sg",
+    "th", "vn", "ph",
+];
+
+/// ¿El signo de `index` va dentro de un dominio, una URL o un correo? Ahí no se separa ni
+/// se pone mayúscula: `ppardocotos.com`, `github.com/PabloPC05`, `info@gara.bio`,
+/// `https://pablo.dev`, `v4.1`.
+fn inside_a_link(chars: &[char], index: usize) -> bool {
+    let previous = index.checked_sub(1).and_then(|before| chars.get(before));
+    let next = chars.get(index + 1);
+    if !previous.is_some_and(|&c| is_link_char(c)) || !next.is_some_and(|&c| is_link_char(c)) {
+        return false;
+    }
+    is_a_link(link_around(chars, index))
+}
+
+/// Lo que puede ir pegado dentro de un dominio, una URL o un correo.
+fn is_link_char(character: char) -> bool {
+    character.is_alphanumeric()
+        || matches!(
+            character,
+            '.' | '-' | '_' | '@' | '%' | '+' | '~' | '/' | ':'
+        )
+}
+
+/// El pegote que rodea a `index`, sin espacios: `https://github.com/PabloPC05`.
+fn link_around(chars: &[char], index: usize) -> &[char] {
+    let mut start = index;
+    while start > 0 && is_link_char(chars[start - 1]) {
+        start -= 1;
+    }
+    let mut end = index + 1;
+    while end < chars.len() && is_link_char(chars[end]) {
+        end += 1;
+    }
+    &chars[start..end]
+}
+
+/// ¿El pegote es un correo, una URL o un dominio? Sin pegote, es prosa.
+fn is_a_link(link: &[char]) -> bool {
+    link.contains(&'@')
+        || link.contains(&'/')
+        || link
+            .iter()
+            .rposition(|&character| character == '.')
+            .is_some_and(|last| is_tld(&link[last + 1..]))
+}
+
+/// ¿La última etiqueta del pegote es una extensión conocida?
+fn is_tld(label: &[char]) -> bool {
+    if label.len() < 2 || label.len() > 24 || !label.iter().all(char::is_ascii_alphabetic) {
+        return false;
+    }
+    let label: String = label.iter().flat_map(|c| c.to_lowercase()).collect();
+    TLDS.contains(&label.as_str())
 }
 
 /// Quita los espacios antes de un cierre, después de una apertura y junto a un salto.
@@ -1172,6 +1242,48 @@ mod tests {
     fn decimals_and_digits_are_left_alone() {
         assert_eq!(es("el 3,5 por ciento"), "el 3,5 por ciento");
         assert_eq!(es("el 3.5 por ciento"), "el 3.5 por ciento");
+    }
+
+    #[test]
+    fn links_versions_and_emails_keep_their_dots() {
+        let cases = [
+            ("escríbeme a ppardocotos.com", "escríbeme a ppardocotos.com"),
+            ("mira github.com/PabloPC05", "mira github.com/PabloPC05"),
+            ("mándalo a info@gara.bio", "mándalo a info@gara.bio"),
+            (
+                "la web www.pablo.dev sigue ahí",
+                "la web www.pablo.dev sigue ahí",
+            ),
+            (
+                "entra en https://globo.es/alta",
+                "entra en https://globo.es/alta",
+            ),
+            (
+                "correo: pablo.pc05@gmail.com",
+                "correo: pablo.pc05@gmail.com",
+            ),
+            (
+                "mira github.com/PabloPC05/globo ahí",
+                "mira github.com/PabloPC05/globo ahí",
+            ),
+            ("el README.md del repo", "el README.md del repo"),
+            ("lo vi en GLOBO.ES ayer", "lo vi en GLOBO.ES ayer"),
+            ("tengo la v4.1", "tengo la v4.1"),
+            ("actualiza a la 17.4.1 ya", "actualiza a la 17.4.1 ya"),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(es(input), expected, "entrada {input:?}");
+        }
+    }
+
+    #[test]
+    fn a_dot_between_words_still_breaks_the_sentence() {
+        assert_eq!(es("eso.no"), "eso. No");
+        assert_eq!(es("vale.quizá"), "vale. Quizá");
+        assert_eq!(es("hola.adiós"), "hola. Adiós");
+        // También con la puntuación hablada de por medio.
+        assert_eq!(es("hola punto y seguido adiós"), "hola. Adiós");
+        assert_eq!(es("mi web punto com"), "mi web punto com");
     }
 
     #[test]
