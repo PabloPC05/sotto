@@ -177,13 +177,19 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
 
     // MARK: - Página
 
-    /// getUserMedia + AudioContext, 16 kHz si se puede; cada bloque de 2048 muestras va en base64.
-    /// La generación la lleva Swift y viaja en cada mensaje: así se tira lo que abra un arranque
-    /// que ya no vale (parar y volver a arrancar mientras `getUserMedia` sigue esperando), como
-    /// en hex (MIT): ios/HEXKeyboard/KeyboardWebCapture.swift.
+    /// getUserMedia + AudioContext; cada bloque de 2048 muestras va en base64. Si el
+    /// AudioContext no da 16 kHz y da 48, la página baja 3:1 para que al teclado le llegue
+    /// ya el ritmo del reconocedor. La generación la lleva Swift y viaja en cada mensaje: así
+    /// se tira lo que abra un arranque que ya no vale (parar y volver a arrancar mientras
+    /// `getUserMedia` sigue esperando), como en hex (MIT): ios/HEXKeyboard/KeyboardWebCapture.swift.
     private static let page = """
     <!doctype html><meta charset="utf-8"><script>
     let ctx = null, stream = null, source = null, node = null, gain = null, running = false, current = 0;
+    // Los búferes de la conversión se reutilizan entre bloques: uno nuevo en cada
+    // `onaudioprocess` —cada 43 ms— era la mitad del trabajo de la página.
+    let pcm = new Int16Array(2048), bytes = new Uint8Array(pcm.buffer);
+    // Las 0–2 muestras que sobran al bajar de 48 a 16 kHz pasan al bloque siguiente.
+    let pending = new Float32Array(0), pendingCount = 0;
     const post = (m) => webkit.messageHandlers.globo.postMessage(m);
     function release() {
       if (stream) stream.getTracks().forEach((t) => t.stop());
@@ -200,6 +206,7 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
       // arrancar. El que esperaba ve su `gen` atrás y suelta lo que hubiera abierto.
       current = gen;
       running = true;
+      pendingCount = 0;
       const stale = () => gen !== current;
       let s = null, c = null;
       try {
@@ -235,20 +242,36 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
         node.onaudioprocess = (event) => {
           if (!running || stale()) return;
           const input = event.inputBuffer.getChannelData(0);
-          const pcm = new Int16Array(input.length);
-          for (let i = 0; i < input.length; i++) {
-            const value = Math.max(-1, Math.min(1, input[i]));
-            pcm[i] = value < 0 ? value * 0x8000 : value * 0x7fff;
+          // La salida nunca es mayor que la entrada: un búfer sirve para los dos caminos.
+          if (pcm.length < input.length) { pcm = new Int16Array(input.length); bytes = new Uint8Array(pcm.buffer); }
+          let length = input.length;
+          if (ctx.sampleRate === 48000) {
+            // 3:1 → 16 kHz. El promedio de cada 3 muestras, arrastrando las 0–2 que sobran
+            // al bloque siguiente: sin eso, cada bloque perdería la fase.
+            if (pending.length < length + 2) pending = new Float32Array(length + 2);
+            pending.set(input, pendingCount);
+            const total = pendingCount + length;
+            length = 0;
+            let i = 0;
+            for (; i + 2 < total; i += 3) {
+              const value = (pending[i] + pending[i + 1] + pending[i + 2]) / 3;
+              pcm[length++] = value < 0 ? value * 0x8000 : value * 0x7fff;
+            }
+            pending.copyWithin(0, i, total);
+            pendingCount = total - i;
+          } else {
+            for (let i = 0; i < length; i++) {
+              const value = Math.max(-1, Math.min(1, input[i]));
+              pcm[i] = value < 0 ? value * 0x8000 : value * 0x7fff;
+            }
           }
-          const bytes = new Uint8Array(pcm.buffer);
-          let binary = "";
-          for (let i = 0; i < bytes.length; i += 0x8000) {
-            binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-          }
+          if (!length) return;
+          // Un `fromCharCode` por bloque —4 KB como mucho—, sin ir concatenando trozos.
+          const binary = String.fromCharCode.apply(null, bytes.subarray(0, length * 2));
           post({ type: "pcm", gen: gen, data: btoa(binary) });
         };
         // `started` antes de conectar: así el primer `pcm` nunca llega antes que el ritmo.
-        post({ type: "started", gen: gen, rate: ctx.sampleRate });
+        post({ type: "started", gen: gen, rate: ctx.sampleRate === 48000 ? 16000 : ctx.sampleRate });
         source.connect(node);
         node.connect(gain);
         gain.connect(ctx.destination);
