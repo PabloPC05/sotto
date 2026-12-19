@@ -18,7 +18,7 @@ final class KeyboardView: UIView {
         didSet { undoButton.isHidden = !showsUndo }
     }
 
-    /// «Abrir Globo»: solo cuando el fallo se arregla en la app y hay Acceso completo.
+    /// «Abrir Sotto»: solo cuando el fallo se arregla en la app y hay Acceso completo.
     var showsOpenApp = false {
         didSet { openAppButton.isHidden = !showsOpenApp }
     }
@@ -193,7 +193,7 @@ final class KeyboardView: UIView {
         middle.spacing = 12
 
         // La línea de estado lleva a su derecha las acciones que caben ahí: deshacer el
-        // último dictado y abrir Globo cuando el fallo se arregla en la app.
+        // último dictado y abrir Sotto cuando el fallo se arregla en la app.
         styleAction(
             undoButton,
             title: "Deshacer",
@@ -202,8 +202,8 @@ final class KeyboardView: UIView {
         )
         styleAction(
             openAppButton,
-            title: "Abrir Globo",
-            label: "Abrir la app Globo",
+            title: "Abrir Sotto",
+            label: "Abrir la app Sotto",
             action: #selector(openAppTapped)
         )
 
@@ -266,7 +266,7 @@ final class KeyboardView: UIView {
         NSLayoutConstraint.activate(constraints)
     }
 
-    /// La pastilla de una acción de la línea de estado (Deshacer, Abrir Globo): pequeña, a
+    /// La pastilla de una acción de la línea de estado (Deshacer, Abrir Sotto): pequeña, a
     /// la derecha del texto y escondida hasta que la máquina diga que viene al caso.
     private func styleAction(_ button: UIButton, title: String, label: String, action: Selector) {
         button.translatesAutoresizingMaskIntoConstraints = false

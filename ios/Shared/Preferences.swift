@@ -31,7 +31,7 @@ struct GloboPreferences {
         returnAfterInsert: true,
         silenceStopMs: 0,
         spokenPunctuation: true,
-        vocabulary: "Quod\nCatala\nBadulaque\nCiTIUS\nOSIX\nGlobo"
+        vocabulary: "Quod\nCatala\nBadulaque\nCiTIUS\nOSIX\nSotto"
     )
 
     var locale: Locale { Locale(identifier: language) }

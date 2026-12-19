@@ -21,7 +21,7 @@ final class KeyboardViewController: UIInputViewController {
     private var captureStarted = false
     /// El último dictado insertado, mientras siga donde se puso: se puede deshacer.
     private var lastInsertion: String?
-    /// El fallo de ahora se arregla en la app Globo: se ofrece abrirla.
+    /// El fallo de ahora se arregla en la app Sotto: se ofrece abrirla.
     private var offersOpenApp = false
 
     private let maxDurationMs = 120_000
@@ -201,17 +201,17 @@ final class KeyboardViewController: UIInputViewController {
         audio = nil
 
         guard hasFullAccess else {
-            failed("Activa «Permitir acceso completo» en Ajustes › General › Teclado › Teclados para dictar con Globo.")
+            failed("Activa «Permitir acceso completo» en Ajustes › General › Teclado › Teclados para dictar con Sotto.")
             return
         }
         guard microphoneAllowed else {
-            failed("Abre Globo y permite el micrófono para dictar.", opensApp: true)
+            failed("Abre Sotto y permite el micrófono para dictar.", opensApp: true)
             return
         }
         // Antes de levantar el analizador (y de que la página pida el micro): sin margen,
         // iOS mata la extensión por Jetsam y el teclado desaparece a mitad del dictado.
         guard MemoryGuard.canStart(webViewLoaded: capture?.isLoaded ?? false) else {
-            failed("Poca memoria libre para dictar. Abre Globo y prueba otra vez.", opensApp: true)
+            failed("Poca memoria libre para dictar. Abre Sotto y prueba otra vez.", opensApp: true)
             return
         }
         guard let audio = makeAudio(rate: defaultCaptureRate) else {
@@ -281,7 +281,7 @@ final class KeyboardViewController: UIInputViewController {
                 GloboSharedState.microphoneAllowed = false
             }
             failed(
-                notAllowed ? "Abre Globo y permite el micrófono para dictar." : reason,
+                notAllowed ? "Abre Sotto y permite el micrófono para dictar." : reason,
                 opensApp: notAllowed
             )
         case .processTerminated:
@@ -430,7 +430,7 @@ final class KeyboardViewController: UIInputViewController {
         refresh()
     }
 
-    /// «Abrir Globo»: el micrófono, el idioma y la memoria se arreglan en la app.
+    /// «Abrir Sotto»: el micrófono, el idioma y la memoria se arreglan en la app.
     private func openContainingApp() {
         guard hasFullAccess else { return }
         ContainingApp.open(from: self)

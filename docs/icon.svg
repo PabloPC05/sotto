@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- El icono de Sotto: la barra de nivel del teclado, en grande.
+       Es la misma geometría que dibuja scripts/make-icon.py; el PNG del AppIcon sale de ahí. -->
+  <defs>
+    <linearGradient id="fondo" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#262C3B"/>
+      <stop offset="1" stop-color="#0A0C12"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#fondo)"/>
+  <g fill="#FFFFFF">
+    <rect x="101" y="447" width="54" height="130" rx="27"/>
+    <rect x="197" y="402" width="54" height="220" rx="27"/>
+    <rect x="293" y="347" width="54" height="330" rx="27"/>
+    <rect x="389" y="294.5" width="54" height="435" rx="27"/>
+    <rect x="485" y="262" width="54" height="500" rx="27"/>
+    <rect x="581" y="294.5" width="54" height="435" rx="27"/>
+    <rect x="677" y="347" width="54" height="330" rx="27"/>
+    <rect x="773" y="402" width="54" height="220" rx="27"/>
+    <rect x="869" y="447" width="54" height="130" rx="27"/>
+  </g>
+</svg>

@@ -1,6 +1,6 @@
 import UIKit
 
-/// Abre la app contenedora desde el teclado (docs/SPEC.md, «Abrir Globo»).
+/// Abre la app contenedora desde el teclado (docs/SPEC.md, «Abrir Sotto»).
 ///
 /// Una extensión de teclado no tiene abridor de URLs: `extensionContext.open` no hace nada.
 /// La aplicación del final de la cadena de `UIResponder` sí sabe abrir la URL, pero
@@ -16,7 +16,7 @@ enum ContainingApp {
         AnyObject, Selector, NSURL, NSDictionary, AnyObject?
     ) -> Void
 
-    /// Abre Globo. Solo tiene sentido con Acceso completo; sin él no se llega aquí.
+    /// Abre Sotto. Solo tiene sentido con Acceso completo; sin él no se llega aquí.
     @discardableResult
     static func open(from responder: UIResponder) -> Bool {
         let selector = NSSelectorFromString("openURL:options:completionHandler:")

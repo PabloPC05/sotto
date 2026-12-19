@@ -37,7 +37,10 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(GLOBO_BUNDLE_ID)
-        PRODUCT_NAME: Globo
+        # La marca visible es Sotto; el target, el esquema y los identificadores siguen
+        # llamándose Globo a propósito (docs/BRANDING.md), para no tocar bundle ids,
+        # App Group ni el `.xcodeproj` que usa la CI.
+        PRODUCT_NAME: Sotto
         CODE_SIGN_STYLE: Automatic
         INFOPLIST_FILE: Globo/Info.plist
         CODE_SIGN_ENTITLEMENTS: Globo/Globo.entitlements
@@ -67,7 +70,7 @@ targets:
       base:
         APPLICATION_EXTENSION_API_ONLY: YES
         PRODUCT_BUNDLE_IDENTIFIER: $(GLOBO_BUNDLE_ID).keyboard
-        PRODUCT_NAME: GloboKeyboard
+        PRODUCT_NAME: SottoKeyboard
         CODE_SIGN_STYLE: Automatic
         INFOPLIST_FILE: GloboKeyboard/Info.plist
         CODE_SIGN_ENTITLEMENTS: GloboKeyboard/GloboKeyboard.entitlements

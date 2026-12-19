@@ -106,7 +106,7 @@ final class SetupModel: ObservableObject {
         GloboSharedState.microphoneAllowed = permission == .granted
     }
 
-    /// Si el teclado de Globo está entre los del sistema. La lista de teclados solo se puede
+    /// Si el teclado de Sotto está entre los del sistema. La lista de teclados solo se puede
     /// leer desde la app: la extensión no la ve.
     private static var isKeyboardAdded: Bool {
         let identifier = "\(Bundle.main.bundleIdentifier ?? "com.ppardocotos.globo.beta").keyboard"
