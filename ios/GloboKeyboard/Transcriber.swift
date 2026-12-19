@@ -120,6 +120,10 @@ final class Transcriber {
     func finish() {
         guard !finished, !cancelled else { return }
         finished = true
+        // El tope se arma ya, no solo al cerrar el analizador: si la puesta en marcha se
+        // queda colgada (`prepareToAnalyze`, el inventario de Apple) tampoco puede quedarse
+        // el teclado en «Transcribiendo…».
+        armDeadline()
         if started {
             finishNow()
         }
@@ -346,31 +350,44 @@ final class Transcriber {
     /// Pasado `finishTimeout` se entrega lo ya entendido y se corta el resto, para que el
     /// teclado no se quede colgado en «Transcribiendo…» si el analizador no cierra.
     private func finishNow() {
+        // El tope pudo vencer mientras se preparaba: ya está entregado y no hay nada que cerrar.
+        guard !delivered, !cancelled, !failed else { return }
         flushConverter()
         continuation.finish()
         guard let analyzer else {
             deliver()
             return
         }
+        armDeadline()
         let reading = self.reading
-        deadline = Task { [weak self] in
-            try? await Task.sleep(for: Self.finishTimeout)
-            guard !Task.isCancelled else { return }
-            guard let self, !self.delivered, !self.cancelled, !self.failed else { return }
-            // Se suelta antes de entregar para que `deliver` no cancele esta misma tarea.
-            self.deadline = nil
-            // Primero lo entendido: cerrar el analizador despierta la lectura con un error
-            // y, ya entregado, no debe llegar al teclado.
-            self.deliver()
-            reading?.cancel()
-            await analyzer.cancelAndFinishNow()
-        }
         Task { [weak self] in
             try? await analyzer.finalizeAndFinishThroughEndOfInput()
             if let reading {
                 await reading.value
             }
             self?.deliver()
+        }
+    }
+
+    /// Arma el tope de cierre una sola vez: vale tanto si vence mientras el analizador se
+    /// prepara como si vence mientras cierra.
+    private func armDeadline() {
+        guard deadline == nil else { return }
+        deadline = Task { [weak self] in
+            try? await Task.sleep(for: Self.finishTimeout)
+            guard !Task.isCancelled else { return }
+            guard let self, !self.delivered, !self.cancelled, !self.failed else { return }
+            // Se suelta antes de entregar para que `deliver` no cancele esta misma tarea.
+            self.deadline = nil
+            let analyzer = self.analyzer
+            // Primero lo entendido: cerrar el analizador despierta la lectura con un error
+            // y, ya entregado, no debe llegar al teclado.
+            self.deliver()
+            self.setup?.cancel()
+            self.reading?.cancel()
+            if let analyzer {
+                await analyzer.cancelAndFinishNow()
+            }
         }
     }
 
