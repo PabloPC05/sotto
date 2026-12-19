@@ -12,6 +12,7 @@ enum GloboPreferenceKey {
     static let returnAfterInsert = "returnAfterInsert"
     static let silenceStopMs = "silenceStopMs"
     static let spokenPunctuation = "spokenPunctuation"
+    static let voiceProcessing = "voiceProcessing"
     static let vocabulary = "vocabulary"
     static let microphoneAllowed = "microphoneAllowed"
 }
@@ -22,6 +23,10 @@ struct GloboPreferences {
     var returnAfterInsert: Bool
     var silenceStopMs: Int
     var spokenPunctuation: Bool
+    /// Pide a iOS que filtre ruido y música del micrófono (`setVoiceProcessing`). Apagado,
+    /// el reconocedor oye lo que hay; con auriculares Bluetooth, encendido puede cambiar
+    /// al perfil de voz y añadir latencia.
+    var voiceProcessing: Bool
     /// Términos propios, una línea por término; ver «Términos propios» en docs/SPEC.md.
     var vocabulary: String
 
@@ -31,6 +36,7 @@ struct GloboPreferences {
         returnAfterInsert: true,
         silenceStopMs: 0,
         spokenPunctuation: true,
+        voiceProcessing: true,
         vocabulary: "Quod\nCatala\nBadulaque\nCiTIUS\nOSIX\nSotto"
     )
 
@@ -78,6 +84,9 @@ struct GloboPreferences {
         if defaults.object(forKey: GloboPreferenceKey.spokenPunctuation) != nil {
             preferences.spokenPunctuation = defaults.bool(forKey: GloboPreferenceKey.spokenPunctuation)
         }
+        if defaults.object(forKey: GloboPreferenceKey.voiceProcessing) != nil {
+            preferences.voiceProcessing = defaults.bool(forKey: GloboPreferenceKey.voiceProcessing)
+        }
         // Un vocabulario vacío es un vocabulario apagado: solo se respeta si está guardado.
         if let vocabulary = defaults.string(forKey: GloboPreferenceKey.vocabulary) {
             preferences.vocabulary = vocabulary
@@ -92,6 +101,7 @@ struct GloboPreferences {
         defaults.set(returnAfterInsert, forKey: GloboPreferenceKey.returnAfterInsert)
         defaults.set(silenceStopMs, forKey: GloboPreferenceKey.silenceStopMs)
         defaults.set(spokenPunctuation, forKey: GloboPreferenceKey.spokenPunctuation)
+        defaults.set(voiceProcessing, forKey: GloboPreferenceKey.voiceProcessing)
         defaults.set(vocabulary, forKey: GloboPreferenceKey.vocabulary)
     }
 }
