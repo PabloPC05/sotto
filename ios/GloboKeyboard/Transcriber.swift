@@ -46,6 +46,8 @@ final class Transcriber {
     private var analyzer: SpeechAnalyzer?
     private var analyzerFormat: AVAudioFormat?
     private var converter: AVAudioConverter?
+    /// El búfer de entrada que se reutiliza mientras haya conversor; cambia con `inputFormat`.
+    private var sourceBuffer: AVAudioPCMBuffer?
     private var setup: Task<Void, Never>?
     private var reading: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
@@ -103,6 +105,8 @@ final class Transcriber {
             return
         }
         inputFormat = format
+        // El búfer guardado es del formato viejo.
+        sourceBuffer = nil
         if !started {
             // Lo guardado está al ritmo viejo: con el formato nuevo se leería mal.
             pending = []
@@ -120,6 +124,10 @@ final class Transcriber {
     func finish() {
         guard !finished, !cancelled else { return }
         finished = true
+        // El tope se arma ya, no solo al cerrar el analizador: si la puesta en marcha se
+        // queda colgada (`prepareToAnalyze`, el inventario de Apple) tampoco puede quedarse
+        // el teclado en «Transcribiendo…».
+        armDeadline()
         if started {
             finishNow()
         }
@@ -142,6 +150,7 @@ final class Transcriber {
         analyzer = nil
         analyzerFormat = nil
         converter = nil
+        sourceBuffer = nil
     }
 
     // MARK: - Puesta en marcha
@@ -298,10 +307,23 @@ final class Transcriber {
     private func feed(_ data: Data) {
         let frames = data.count / MemoryLayout<Int16>.size
         guard frames > 0, let format = analyzerFormat else { return }
-        guard let source = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: AVAudioFrameCount(frames)) else {
-            return
+        let needed = AVAudioFrameCount(frames)
+        // Con conversor el búfer se gasta en el acto y nadie lo retiene: se reutiliza el de
+        // antes en vez de pedir 4 KB en cada bloque. Sin conversor viaja dentro de
+        // `AnalyzerInput`, que sí lo retiene: ahí hace falta uno nuevo cada vez.
+        let source: AVAudioPCMBuffer
+        if converter != nil, let cached = sourceBuffer, cached.frameCapacity >= needed {
+            source = cached
+        } else {
+            guard let made = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: needed) else {
+                return
+            }
+            if converter != nil {
+                sourceBuffer = made
+            }
+            source = made
         }
-        source.frameLength = AVAudioFrameCount(frames)
+        source.frameLength = needed
         data.withUnsafeBytes { raw in
             guard let base = raw.baseAddress, let target = source.int16ChannelData?[0] else { return }
             memcpy(target, base, frames * MemoryLayout<Int16>.size)
@@ -346,31 +368,44 @@ final class Transcriber {
     /// Pasado `finishTimeout` se entrega lo ya entendido y se corta el resto, para que el
     /// teclado no se quede colgado en «Transcribiendo…» si el analizador no cierra.
     private func finishNow() {
+        // El tope pudo vencer mientras se preparaba: ya está entregado y no hay nada que cerrar.
+        guard !delivered, !cancelled, !failed else { return }
         flushConverter()
         continuation.finish()
         guard let analyzer else {
             deliver()
             return
         }
+        armDeadline()
         let reading = self.reading
-        deadline = Task { [weak self] in
-            try? await Task.sleep(for: Self.finishTimeout)
-            guard !Task.isCancelled else { return }
-            guard let self, !self.delivered, !self.cancelled, !self.failed else { return }
-            // Se suelta antes de entregar para que `deliver` no cancele esta misma tarea.
-            self.deadline = nil
-            // Primero lo entendido: cerrar el analizador despierta la lectura con un error
-            // y, ya entregado, no debe llegar al teclado.
-            self.deliver()
-            reading?.cancel()
-            await analyzer.cancelAndFinishNow()
-        }
         Task { [weak self] in
             try? await analyzer.finalizeAndFinishThroughEndOfInput()
             if let reading {
                 await reading.value
             }
             self?.deliver()
+        }
+    }
+
+    /// Arma el tope de cierre una sola vez: vale tanto si vence mientras el analizador se
+    /// prepara como si vence mientras cierra.
+    private func armDeadline() {
+        guard deadline == nil else { return }
+        deadline = Task { [weak self] in
+            try? await Task.sleep(for: Self.finishTimeout)
+            guard !Task.isCancelled else { return }
+            guard let self, !self.delivered, !self.cancelled, !self.failed else { return }
+            // Se suelta antes de entregar para que `deliver` no cancele esta misma tarea.
+            self.deadline = nil
+            let analyzer = self.analyzer
+            // Primero lo entendido: cerrar el analizador despierta la lectura con un error
+            // y, ya entregado, no debe llegar al teclado.
+            self.deliver()
+            self.setup?.cancel()
+            self.reading?.cancel()
+            if let analyzer {
+                await analyzer.cancelAndFinishNow()
+            }
         }
     }
 
