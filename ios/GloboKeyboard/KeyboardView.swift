@@ -146,6 +146,9 @@ final class KeyboardView: UIView {
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         statusLabel.accessibilityLabel = "Estado"
         statusLabel.setContentHuggingPriority(.required, for: .vertical)
+        // Con el texto grande, el que cede es la línea de estado: las acciones de al lado
+        // tienen que caber enteras.
+        statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         timeLabel.font = .monospacedDigitSystemFont(ofSize: 15, weight: .regular)
         timeLabel.textColor = .secondaryLabel
@@ -248,7 +251,8 @@ final class KeyboardView: UIView {
         self.meterHeight = meterHeight
 
         var constraints: [NSLayoutConstraint] = insets + [
-            status.heightAnchor.constraint(equalToConstant: 24),
+            // La fila de estado crece con el texto; el sitio lo cede el medidor.
+            status.heightAnchor.constraint(greaterThanOrEqualToConstant: 24),
             middleMinHeight,
             keysHeight,
             cancelButton.widthAnchor.constraint(equalToConstant: 44),
@@ -257,10 +261,8 @@ final class KeyboardView: UIView {
             returnButton.widthAnchor.constraint(equalToConstant: 44),
             globeButton.widthAnchor.constraint(equalToConstant: 44),
             doneButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 88),
-            undoButton.widthAnchor.constraint(equalToConstant: 68),
-            openAppButton.widthAnchor.constraint(equalToConstant: 84),
-            undoButton.heightAnchor.constraint(equalToConstant: 22),
-            openAppButton.heightAnchor.constraint(equalToConstant: 22)
+            undoButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 22),
+            openAppButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 22)
         ]
         constraints.append(meterHeight)
         NSLayoutConstraint.activate(constraints)
@@ -269,15 +271,27 @@ final class KeyboardView: UIView {
     /// La pastilla de una acción de la línea de estado (Deshacer, Abrir Sotto): pequeña, a
     /// la derecha del texto y escondida hasta que la máquina diga que viene al caso.
     private func styleAction(_ button: UIButton, title: String, label: String, action: Selector) {
+        // El aire va dentro del botón y el ancho lo pone el texto: con la fuente escalable y
+        // un ancho fijo, «Abrir Sotto» a tamaño grande se salía de los 84 pt.
+        var configuration = UIButton.Configuration.plain()
+        configuration.title = title
+        configuration.baseForegroundColor = .label
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8)
+        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = .preferredFont(forTextStyle: .caption1)
+            return outgoing
+        }
+        button.configuration = configuration
         button.translatesAutoresizingMaskIntoConstraints = false
-        button.setTitle(title, for: .normal)
-        button.setTitleColor(.label, for: .normal)
-        button.titleLabel?.font = .preferredFont(forTextStyle: .caption1)
-        button.titleLabel?.adjustsFontForContentSizeCategory = true
         button.backgroundColor = .tertiarySystemFill
         button.layer.cornerRadius = 8
         button.accessibilityLabel = label
         button.isHidden = true
+        // Horizontales al máximo: antes de recortar «Deshacer» o «Abrir Sotto» truncará la
+        // línea de estado, que para eso tiene la resistencia a la compresión baja.
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
         button.addTarget(self, action: action, for: .touchUpInside)
     }
 

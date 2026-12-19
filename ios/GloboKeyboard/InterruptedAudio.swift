@@ -30,7 +30,10 @@ enum InterruptedAudio {
         notice?.cancel()
         // Fuera del hilo principal: activar y desactivar una sesión bloquean.
         notice = Task.detached(priority: .utility) {
-            try? await Task.sleep(for: .milliseconds(500))
+            // 150 ms: esperar más —medio segundo, por ejemplo— es arriesgarse a que iOS
+            // suspenda la extensión antes de que el aviso llegue a salir, y entonces la
+            // música no vuelve nunca.
+            try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
             let session = AVAudioSession.sharedInstance()
             guard !session.isOtherAudioPlaying else { return }
