@@ -27,8 +27,9 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
     private var startWhenLoaded = false
     private var capturing = false
     /// Voz procesada —cancelación de eco y supresión de ruido— como la de Apple. Se guarda
-    /// también para el arranque que espera a que cargue la página.
-    private var voiceProcessing = true
+    /// también para el arranque que espera a que cargue la página. Apagada por defecto:
+    /// encenderla monta `VoiceProcessingIO` al abrir el micro y cuesta 200–500 ms de arranque.
+    private var voiceProcessing = false
     /// Cada arranque y cada parada la suben. La página repite el número en cada mensaje y
     /// aquí se tira lo que venga de una captura que ya no es la de ahora: al cambiar de
     /// idioma quedan paquetes del arranque anterior en el camino.
@@ -72,7 +73,7 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
     /// La página ya está cargada: el web view y su proceso de WebKit ya están pagados.
     var isLoaded: Bool { loaded }
 
-    func start(voiceProcessing: Bool = true) {
+    func start(voiceProcessing: Bool = false) {
         self.voiceProcessing = voiceProcessing
         capturing = true
         generation += 1
@@ -203,7 +204,7 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
       if (s) s.getTracks().forEach((t) => t.stop());
       if (c) { try { c.close(); } catch (e) {} }
     }
-    async function globoStart(gen, voiceProcessing = true) {
+    async function globoStart(gen, voiceProcessing = false) {
       // Un `globoStart` nuevo siempre manda: si esto se fuera con `return` porque ya había
       // uno esperando el micro, `running` se quedaría encendido y la página no volvería a
       // arrancar. El que esperaba ve su `gen` atrás y suelta lo que hubiera abierto.
