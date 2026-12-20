@@ -23,9 +23,11 @@ struct GloboPreferences {
     var returnAfterInsert: Bool
     var silenceStopMs: Int
     var spokenPunctuation: Bool
-    /// Pide a iOS que filtre ruido y música del micrófono (`setVoiceProcessing`). Apagado,
-    /// el reconocedor oye lo que hay; con auriculares Bluetooth, encendido puede cambiar
-    /// al perfil de voz y añadir latencia.
+    /// Pide al sistema que filtre ruido y música del micrófono antes de que el audio llegue
+    /// al reconocedor. Apagado por defecto: encenderlo monta `VoiceProcessingIO` al abrir el
+    /// micro y cuesta 200–500 ms más de arranque, hasta ~1 s con auriculares Bluetooth, que
+    /// cambian al perfil de voz. Apagado, el reconocedor oye lo que hay. Se enciende en la
+    /// app cuando hay música fuerte.
     var voiceProcessing: Bool
     /// Términos propios, una línea por término; ver «Términos propios» en docs/SPEC.md.
     var vocabulary: String
@@ -36,7 +38,7 @@ struct GloboPreferences {
         returnAfterInsert: true,
         silenceStopMs: 0,
         spokenPunctuation: true,
-        voiceProcessing: true,
+        voiceProcessing: false,
         vocabulary: "Quod\nCatala\nBadulaque\nCiTIUS\nOSIX\nSotto"
     )
 
