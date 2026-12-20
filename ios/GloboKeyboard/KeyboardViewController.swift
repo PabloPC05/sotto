@@ -282,7 +282,8 @@ final class KeyboardViewController: UIInputViewController {
         // música de otra app siga sonando y el auricular Bluetooth no pase al perfil de voz
         // (docs/SPEC.md, «Música sonando»). El micro se pide ya de vuelta en el hilo principal,
         // con la sesión puesta, y solo si este dictado sigue siendo el de ahora.
-        InterruptedAudio.prepareForCapture(voiceProcessing: voiceProcessing) { [weak self] in
+        Task { [weak self] in
+            await InterruptedAudio.prepareForCapture(voiceProcessing: voiceProcessing)
             guard let self, self.captureGeneration == generation, self.state == .starting else {
                 return
             }

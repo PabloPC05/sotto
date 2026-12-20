@@ -22,15 +22,18 @@ enum InterruptedAudio {
         qos: .userInitiated
     )
 
-    /// Al abrir el micro: apunta si había música, deja la sesión del teclado como toca y, ya
-    /// de vuelta en el hilo principal, llama a `start`, que es quien pide el micro.
-    static func prepareForCapture(voiceProcessing: Bool, start: @escaping @MainActor () -> Void) {
+    /// Al abrir el micro: apunta si había música y deja la sesión del teclado como toca. Vuelve
+    /// cuando ya está puesta, para que el micro se pida después.
+    static func prepareForCapture(voiceProcessing: Bool) async {
         notice?.cancel()
         notice = nil
         wasPlaying = AVAudioSession.sharedInstance().isOtherAudioPlaying
-        sessionQueue.async {
-            configure(voiceProcessing: voiceProcessing)
-            Task { @MainActor in start() }
+        // Configurar la sesión bloquea: fuera del hilo principal, de una en una.
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            sessionQueue.async {
+                configure(voiceProcessing: voiceProcessing)
+                continuation.resume()
+            }
         }
     }
 
