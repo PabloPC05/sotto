@@ -23,6 +23,11 @@ final class KeyboardViewController: UIInputViewController {
     private var captureStarted = false
     /// El último dictado insertado, mientras siga donde se puso: se puede deshacer.
     private var lastInsertion: String?
+    /// Lo que se escribe en el campo mientras se dicta, si el ajuste está encendido.
+    private var liveTyping: LiveFieldTyping?
+    /// Cada arranque de captura la sube: el que espera a la sesión de audio no arranca el
+    /// dictado de antes.
+    private var captureGeneration = 0
     /// El fallo de ahora se arregla en la app Sotto: se ofrece abrirla.
     private var offersOpenApp = false
 
@@ -75,6 +80,8 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         send(.disappear)
+        // Al salir el dictado se tira: lo escrito mientras hablaba, también.
+        takeBackLiveTyping()
         stopDisplayLink()
         // Al salir del teclado el campo puede ser otro: deshacer ya no tiene sentido.
         lastInsertion = nil
@@ -115,10 +122,16 @@ final class KeyboardViewController: UIInputViewController {
             ui.topAnchor.constraint(equalTo: view.topAnchor),
             ui.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
-        let height = view.heightAnchor.constraint(equalToConstant: KeyboardView.height(compact: false))
-        height.priority = UILayoutPriority(999)
-        height.isActive = true
-        heightConstraint = height
+        let height = KeyboardView.height(compact: false)
+        let constraint = view.heightAnchor.constraint(equalToConstant: height)
+        constraint.priority = UILayoutPriority(999)
+        constraint.isActive = true
+        heightConstraint = constraint
+        // El panel lo coloca iOS con `preferredContentSize`, no con la restricción: con las dos
+        // iguales desde el principio, el marco y el panel miden lo mismo y no hay salto.
+        UIView.performWithoutAnimation {
+            preferredContentSize.height = height
+        }
 
         ui.onCancel = { [weak self] in self?.send(.tapCancel) }
         ui.onDone = { [weak self] in
@@ -142,7 +155,12 @@ final class KeyboardViewController: UIInputViewController {
         ui.setCompact(compact)
         let height = KeyboardView.height(compact: compact)
         guard heightConstraint?.constant != height else { return }
-        heightConstraint?.constant = height
+        // La restricción manda en el marco y `preferredContentSize` en el panel: con las dos
+        // actualizadas y sin animación, iOS coloca el teclado exactamente al alto nuevo.
+        UIView.performWithoutAnimation {
+            heightConstraint?.constant = height
+            preferredContentSize.height = height
+        }
     }
 
     private func refresh() {
@@ -223,6 +241,12 @@ final class KeyboardViewController: UIInputViewController {
         transcriber?.cancel()
         transcriber = nil
         audio = nil
+        captureGeneration += 1
+        // «Escribir mientras hablas»: se apunta dónde está el cursor antes de que nada escriba.
+        takeBackLiveTyping()
+        if preferences.liveTyping {
+            liveTyping = LiveFieldTyping(textDocumentProxy, preferences: preferences)
+        }
 
         guard hasFullAccess else {
             failed("Activa «Permitir acceso completo» en Ajustes › General › Teclado › Teclados para dictar con Sotto.")
@@ -250,12 +274,20 @@ final class KeyboardViewController: UIInputViewController {
         // con el getUserMedia, y lo que llegue mientras se queda en `Transcriber.pending`.
         startTranscriber(rate: defaultCaptureRate)
         guard state == .starting else { return }
-        // Antes de pedir el micro: al abrirlo, WebKit corta la música que esté sonando y
-        // esto apunta que había para pedirle que vuelva al terminar.
-        InterruptedAudio.captureStarted()
         // Voz procesada o no, según el ajuste: con auriculares Bluetooth, encendida puede
         // llevar el micro al perfil de voz y añadir latencia.
-        capture?.start(voiceProcessing: preferences.voiceProcessing)
+        let voiceProcessing = preferences.voiceProcessing
+        let generation = captureGeneration
+        // Antes de pedir el micro: la sesión del teclado, con `.mixWithOthers`, para que la
+        // música de otra app siga sonando y el auricular Bluetooth no pase al perfil de voz
+        // (docs/SPEC.md, «Música sonando»). El micro se pide ya de vuelta en el hilo principal,
+        // con la sesión puesta, y solo si este dictado sigue siendo el de ahora.
+        InterruptedAudio.prepareForCapture(voiceProcessing: voiceProcessing) { [weak self] in
+            guard let self, self.captureGeneration == generation, self.state == .starting else {
+                return
+            }
+            self.capture?.start(voiceProcessing: voiceProcessing)
+        }
     }
 
     private func stopCapture() {
@@ -271,6 +303,7 @@ final class KeyboardViewController: UIInputViewController {
         capture?.stop()
         stopDisplayLink()
         InterruptedAudio.captureEnded()
+        takeBackLiveTyping()
         transcriber?.cancel()
         transcriber = nil
         audio = nil
@@ -279,6 +312,12 @@ final class KeyboardViewController: UIInputViewController {
         ui.setLevel(0)
         ui.setTime(milliseconds: 0)
         perf.finish(.discarded)
+    }
+
+    /// Retira lo escrito en el campo mientras hablaba: el dictado se quedó sin texto bueno.
+    private func takeBackLiveTyping() {
+        liveTyping?.takeBack()
+        liveTyping = nil
     }
 
     private func handleCapture(_ event: WebCapture.Event) {
@@ -397,6 +436,8 @@ final class KeyboardViewController: UIInputViewController {
                 self.perf.record(.firstVolatile)
             }
             self.liveLine = line
+            // «Escribir mientras hablas»: lo mismo que va a la línea, al campo.
+            self.liveTyping?.show(line.finals + line.volatile)
             self.refresh()
         }
         transcriber.onFailure = { [weak self, weak transcriber] failure in
@@ -419,6 +460,8 @@ final class KeyboardViewController: UIInputViewController {
         case .empty:
             message = "No te he oído"
             offersOpenApp = false
+            // Sin texto bueno no hay nada que confirme lo escrito: se retira del campo.
+            takeBackLiveTyping()
             send(.transcriptEmpty)
             // Sin texto que insertar: el dictado acaba aquí.
             perf.finish(.empty)
@@ -429,6 +472,8 @@ final class KeyboardViewController: UIInputViewController {
         message = reason
         offersOpenApp = opensApp
         liveLine = .empty
+        // El dictado se quedó a medias: lo escrito en el campo también se retira.
+        takeBackLiveTyping()
         switch state {
         case .starting, .recording:
             send(.captureFailed)
@@ -442,8 +487,20 @@ final class KeyboardViewController: UIInputViewController {
     private func insertTranscript() {
         guard let transcript = pendingTranscript else { return }
         pendingTranscript = nil
-        let before = String((textDocumentProxy.documentContextBeforeInput ?? "").suffix(200))
-        let after = String((textDocumentProxy.documentContextAfterInput ?? "").prefix(200))
+        // Lo escrito mientras hablaba se retira antes: el campo vuelve a como estaba y el
+        // dictado entra donde y como entraría con el ajuste apagado.
+        let live = liveTyping
+        liveTyping = nil
+        let takenBack = live?.takeBack() ?? true
+        let before: String
+        let after: String
+        if takenBack, let live {
+            before = live.baseBefore ?? ""
+            after = live.baseAfter ?? ""
+        } else {
+            before = String((textDocumentProxy.documentContextBeforeInput ?? "").suffix(200))
+            after = String((textDocumentProxy.documentContextAfterInput ?? "").prefix(200))
+        }
         let text = GloboFormat.insertable(
             transcript,
             language: preferences.language,

@@ -10,6 +10,7 @@ enum GloboPreferenceKey {
     static let language = "language"
     static let autoStart = "autoStart"
     static let returnAfterInsert = "returnAfterInsert"
+    static let liveTyping = "liveTyping"
     static let silenceStopMs = "silenceStopMs"
     static let spokenPunctuation = "spokenPunctuation"
     static let voiceProcessing = "voiceProcessing"
@@ -21,6 +22,10 @@ struct GloboPreferences {
     var language: String
     var autoStart: Bool
     var returnAfterInsert: Bool
+    /// «Escribir mientras hablas»: lo que se va entendiendo se escribe en el campo, no solo en
+    /// la línea del teclado. Al terminar se retira y entra el texto definitivo, así que el
+    /// resultado es el mismo que con el ajuste apagado.
+    var liveTyping: Bool
     var silenceStopMs: Int
     var spokenPunctuation: Bool
     /// Pide al sistema que filtre ruido y música del micrófono antes de que el audio llegue
@@ -36,6 +41,7 @@ struct GloboPreferences {
         language: "es-ES",
         autoStart: true,
         returnAfterInsert: true,
+        liveTyping: true,
         silenceStopMs: 0,
         spokenPunctuation: true,
         voiceProcessing: false,
@@ -80,6 +86,9 @@ struct GloboPreferences {
         if defaults.object(forKey: GloboPreferenceKey.returnAfterInsert) != nil {
             preferences.returnAfterInsert = defaults.bool(forKey: GloboPreferenceKey.returnAfterInsert)
         }
+        if defaults.object(forKey: GloboPreferenceKey.liveTyping) != nil {
+            preferences.liveTyping = defaults.bool(forKey: GloboPreferenceKey.liveTyping)
+        }
         if defaults.object(forKey: GloboPreferenceKey.silenceStopMs) != nil {
             preferences.silenceStopMs = defaults.integer(forKey: GloboPreferenceKey.silenceStopMs)
         }
@@ -101,6 +110,7 @@ struct GloboPreferences {
         defaults.set(language, forKey: GloboPreferenceKey.language)
         defaults.set(autoStart, forKey: GloboPreferenceKey.autoStart)
         defaults.set(returnAfterInsert, forKey: GloboPreferenceKey.returnAfterInsert)
+        defaults.set(liveTyping, forKey: GloboPreferenceKey.liveTyping)
         defaults.set(silenceStopMs, forKey: GloboPreferenceKey.silenceStopMs)
         defaults.set(spokenPunctuation, forKey: GloboPreferenceKey.spokenPunctuation)
         defaults.set(voiceProcessing, forKey: GloboPreferenceKey.voiceProcessing)

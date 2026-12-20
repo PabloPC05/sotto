@@ -219,40 +219,43 @@ reconocedor.
 
 ### Música sonando
 
-En un teclado no se puede elegir la sesión de audio de la captura: el micro lo abre WebKit
-con `getUserMedia` y esa sesión vive en el proceso de WebKit, que la activa en
-`.playAndRecord` + `.videoChat` y sin `.mixWithOthers` (`AudioSessionIOS::setCategory`, en
-WebKit). Ni el teclado ni la app contenedora la cambian: no hay API para ello,
-`navigator.audioSession` solo elige la categoría (y no ofrece mezclar) y
-`WKWebViewConfiguration` no tiene nada de sesión —`allowsInlineMediaPlayback` y
-`mediaTypesRequiringUserActionForPlayback` son del arranque de los medios de la página, no
-de la captura—. Es decir: `.duckOthers` y `.mixWithOthers` no están al alcance de un teclado,
-y al empezar a dictar con música puesta la música se corta.
+En un teclado el micro lo abre WebKit con `getUserMedia`, y la sesión de esa captura vive en el
+proceso de WebKit, que la activa en `.playAndRecord` + `.videoChat` y sin `.mixWithOthers`
+(`AudioSessionIOS::setCategory`, en WebKit): al arrancar, corta lo que suene en otra app y pasa
+los auriculares Bluetooth al perfil de voz. Lo que sí se puede hacer desde el teclado es dejar
+la sesión propia preparada antes de pedir el micro, para que WebKit arranque sobre una sesión
+que mezcla:
 
-Lo que sí se hace:
+- `InterruptedAudio` (`ios/GloboKeyboard/InterruptedAudio.swift`) llama a
+  `AVAudioSession.setCategory(_:mode:options:)` con `.playAndRecord`, modo `.measurement` —o
+  `.voiceChat` si el ajuste `voiceProcessing` está encendido— y las opciones `.mixWithOthers`,
+  `.allowBluetoothA2DP` y `.defaultToSpeaker`, y luego a
+  `setAllowHapticsAndSystemSoundsDuringRecording(true)`. Bloquea, así que va en una cola serial
+  propia (`com.ppardocotos.globo.audio-session`, QoS `.userInitiated`). No activa la sesión:
+  activarla aquí pediría el micro para un proceso que no puede grabar.
+- `setPreferredInput` elige el micrófono cableado si lo hay (`.headsetMic` / `.usbAudio`) y, si
+  no, el integrado (`.builtInMic`); nunca el del auricular Bluetooth. Con `.allowBluetoothA2DP`
+  —y sin `.allowBluetoothHFP`— la música sigue en estéreo en vez de pasar el auricular al
+  perfil de voz.
+- Con la sesión puesta, `capture?.start(voiceProcessing:)` se llama ya de vuelta en el hilo
+  principal, y solo si el dictado sigue en STARTING y su generación es la de ahora.
 
-- Pedir la voz procesada del sistema (`echoCancellation`, `noiseSuppression`), que es lo
-  que lleva el ajuste `voiceProcessing` —encendido por defecto—: la música que se cuele
-  por el micro llega muy por debajo de la voz, así que el VAD del núcleo —umbral
-  adaptativo sobre el ruido de fondo, con mínimo de -50 dBFS— y `SpeechAnalyzer` ven voz,
-  no canción. Apagado, el reconocedor oye lo que hay. Con auriculares Bluetooth, encendido
-  puede llevar el micro al perfil de voz del auricular (HFP) y añadir latencia: por eso se
-  puede apagar. `autoGainControl` se queda siempre apagado: solo cambiaría el nivel, y con
-  él el medidor (`globo_audio_level`) y el umbral adaptativo dejarían de decir nada. Los
-  tres son pistas, no exigencias: lo que WebKit no soporte, lo ignora.
-- Avisar al terminar con la sesión del propio teclado (`InterruptedAudio`): al abrir el
-  micro se apunta `AVAudioSession.isOtherAudioPlaying`; si sonaba algo, 0,5 s después de
-  cerrarlo —cuando WebKit ya soltó su sesión, y solo si ya no suena nada— se activa la
-  sesión del teclado en `.playback` y se desactiva con `.notifyOthersOnDeactivation`, que
-  es lo que hace volver a los reproductores que atienden `.shouldResume`. Es un aviso, no
-  una garantía: cada app decide si lo escucha, y si el teclado se cierra, la extensión
-  puede quedarse sin tiempo para darlo.
+Por si WebKit corta la música igualmente, queda el aviso al terminar: solo si
+`isOtherAudioPlaying` era true al abrir el micro (`wasPlaying`) y al cerrarlo ya no suena nada,
+se activa la sesión del propio teclado en `.playback` y se desactiva con
+`.notifyOthersOnDeactivation`, que es lo que hace volver a los reproductores que atienden
+`.shouldResume`. 150 ms después de cerrar, no más: esperar medio segundo es arriesgarse a que
+iOS suspenda la extensión antes de dar el aviso. Es un aviso, no una garantía: cada app decide
+si lo escucha, y si el teclado se cierra, la extensión puede quedarse sin tiempo para darlo.
 
-En la app contenedora, que sí podría tener la captura, el caso se resuelve al revés:
-`.playAndRecord` en modo `.measurement` con `.mixWithOthers` (nunca `.duckOthers`) deja la
-música sonando mientras se graba, y al acabar se desactiva con `setActive(false, options:
-.notifyOthersOnDeactivation)`. Hoy Globo no graba en la app —el dictado vive en el
-teclado—, así que ahí no hay nada que arreglar.
+Pedir la voz procesada del sistema (`echoCancellation`, `noiseSuppression`, el ajuste
+`voiceProcessing`) sigue siendo la otra mitad: la música que se cuele por el micro llega muy por
+debajo de la voz, así que el VAD del núcleo —umbral adaptativo sobre el ruido de fondo, con
+mínimo de -50 dBFS— y `SpeechAnalyzer` ven voz, no canción. Apagado, el reconocedor oye lo que
+hay. Con auriculares Bluetooth, encendido puede llevar el micro al perfil de voz del auricular
+(HFP) y añadir latencia: por eso se puede apagar. `autoGainControl` se queda siempre apagado:
+solo cambiaría el nivel, y con él el medidor (`globo_audio_level`) y el umbral adaptativo
+dejarían de decir nada. Los tres son pistas, no exigencias: lo que WebKit no soporte, lo ignora.
 
 ### Reconocimiento de voz
 
@@ -284,6 +287,30 @@ dispositivo. Referencia de uso en hex: `ios/HEXKeyboard/AppleLiveTranscriber.swi
 - Si el modelo del idioma no está instalado (`AssetInventory.status`), CAPTURE_FAILED
   con «Abre Sotto para descargar el español» (la descarga se hace en la app).
 - Nada de audio a disco ni a la red.
+
+### Escribir mientras hablas
+
+Con el ajuste `liveTyping` (encendido por defecto), lo que se va entendiendo no se queda solo en
+la línea de arriba: se escribe en el campo, y al terminar se retira y entra el texto definitivo,
+así que el resultado es el mismo que con el ajuste apagado. Lo lleva `LiveFieldTyping`
+(`ios/GloboKeyboard/LiveFieldTyping.swift`, adaptado de `ios/HEXShared/LiveFieldTyping.swift` de
+hex, MIT):
+
+- Al arrancar guarda `baseBefore`/`baseAfter`: lo que hay antes y después del cursor (200
+  caracteres de cada lado), que es el contexto con el que se formatea todo el dictado. No se
+  escribe en campos seguros (`isSecureTextEntry`), de contraseña, código de un solo uso o
+  tarjeta, con texto seleccionado, ni en un campo con texto del que la app no diga qué hay antes
+  del cursor.
+- Cada `onLive` calcula el texto con `globo_format` sobre lo entendido hasta ahora (`finals +
+  volatile`) y lo aplica con el diff mínimo: compara el prefijo por `Character`, borra solo la
+  cola que cambió (`deleteBackward()` una vez por carácter) y mete el resto con `insertText()`.
+- Antes de tocar el campo comprueba que `documentContextBeforeInput` sigue terminando en lo que
+  escribió. Si no —el usuario escribe, mueve el cursor, selecciona o el campo se vacía—, se
+  detiene para ese dictado y no toca nada más: el dictado entra donde está el cursor.
+- Al insertar (INSERT_TEXT), `takeBack()` retira lo escrito si sigue intacto y el texto final se
+  formatea con `baseBefore`/`baseAfter`: entra donde y como entraría sin el ajuste, y «Deshacer»
+  sigue siendo exactamente ese texto. En DISCARD, TRANSCRIPT_EMPTY, un fallo o al cerrarse el
+  teclado se retira lo escrito, para no dejar texto a medias.
 
 ### Memoria
 
@@ -348,11 +375,11 @@ SwiftUI, una sola pantalla con lista:
      `downloadAndInstall()`, con progreso), para el idioma elegido.
   3. Añadir el teclado: Ajustes › General › Teclado › Teclados › Añadir › Sotto, y
      activar «Permitir acceso completo». Botón que abre `UIApplication.openSettingsURLString`.
-- **Ajustes** (en el App Group, ver abajo): idioma, volver al teclado anterior, cortar
-  solo tras un silencio (No / 1,5 s / 2,5 s), puntuación hablada, empezar a grabar al
-  aparecer, filtrar ruido y música (`voiceProcessing`, con la nota de los auriculares
-  Bluetooth) y «Vocabulario propio», un editor de los términos con un botón para volver a
-  los de fábrica.
+- **Ajustes** (en el App Group, ver abajo): idioma, volver al teclado anterior, escribir mientras
+  hablas, cortar solo tras un silencio (No / 1,5 s / 2,5 s), puntuación hablada, empezar a grabar
+  al aparecer, filtrar ruido y música (`voiceProcessing`, con la nota de los auriculares
+  Bluetooth) y «Vocabulario propio», un editor de los términos con un botón para volver a los de
+  fábrica.
 - **Prueba**: un `TextField` para probar el teclado sin salir de la app.
 
 ## Ajustes compartidos
@@ -366,6 +393,7 @@ cada `viewWillAppear` (con Acceso completo puede leer el App Group).
 | `language` | String | `es-ES` (`en-US` es la otra opción) |
 | `autoStart` | Bool | true |
 | `returnAfterInsert` | Bool | true |
+| `liveTyping` | Bool | true (escribe lo entendido en el campo mientras se dicta; al terminar se cambia por el texto definitivo) |
 | `silenceStopMs` | Int | 0 (no corta solo) |
 | `spokenPunctuation` | Bool | true |
 | `voiceProcessing` | Bool | true (cancelación de eco y supresión de ruido en `getUserMedia`; con auriculares Bluetooth puede añadir latencia) |
