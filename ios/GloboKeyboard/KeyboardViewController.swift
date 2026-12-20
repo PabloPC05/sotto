@@ -38,9 +38,14 @@ final class KeyboardViewController: UIInputViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         addKeyboardView()
+        // Liquid Glass: el teclado se ve a través del fondo translúcido de iOS 26.
+        view.backgroundColor = .clear
+        inputView?.backgroundColor = .clear
         machine = GloboMachine(autoStart: preferences.autoStart, returnAfterInsert: preferences.returnAfterInsert)
-        // El web view no se paga aquí: se crea con `ensureCapture()`, y solo con Acceso
-        // completo y margen de memoria.
+        // Precalentar aquí y no en `viewWillAppear`: el proceso de WebKit y la página se
+        // cargan durante la animación de subida del teclado, y al cambiar a Sotto arrancar
+        // es solo un `getUserMedia`.
+        ensureCapture()
         // Girar cambia la clase de tamaño y con ella el alto que pide el teclado.
         registerForTraitChanges([UITraitVerticalSizeClass.self]) { (self: Self, _) in
             self.updateHeight()
@@ -61,7 +66,8 @@ final class KeyboardViewController: UIInputViewController {
         preferences = loaded
         ui.showsGlobe = needsInputModeSwitchKey
         refresh()
-        // Precalentar: con la página cargada, arrancar es solo un `getUserMedia`.
+        // Precalentar: con la página cargada, arrancar es solo un `getUserMedia`. Lo normal
+        // es que esté hecho desde `viewDidLoad`; aquí es el respaldo.
         ensureCapture()
         send(.appear)
     }
@@ -283,6 +289,14 @@ final class KeyboardViewController: UIInputViewController {
         case .started(let rate):
             // El micro ya está abierto, que es lo que de verdad cuesta arrancar.
             perf.record(.captureStarted)
+            // A «Escuchando» se pasa aquí y no con el primer bloque de PCM: esperar esos
+            // 43–128 ms después de tener el micro no cambiaba nada y alargaba «Abriendo
+            // micro…».
+            if !captureStarted, state == .starting {
+                captureStarted = true
+                send(.captureStarted)
+                startDisplayLink()
+            }
             guard state == .starting || state == .recording, rate != captureRate else { return }
             // El AudioContext no ha dado los 16 kHz: el medidor y el reconocedor van con el
             // ritmo real, aunque se pierda lo poco que ya se hubiera transcrito.
@@ -330,6 +344,8 @@ final class KeyboardViewController: UIInputViewController {
         if transcriber == nil {
             startTranscriber(rate: captureRate)
         }
+        // Red de seguridad: lo normal es haber pasado a «Escuchando» con `.started`, sin
+        // esperar a que llegue el primer bloque.
         if !captureStarted {
             captureStarted = true
             send(.captureStarted)

@@ -27,8 +27,9 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
     private var startWhenLoaded = false
     private var capturing = false
     /// Voz procesada —cancelación de eco y supresión de ruido— como la de Apple. Se guarda
-    /// también para el arranque que espera a que cargue la página.
-    private var voiceProcessing = true
+    /// también para el arranque que espera a que cargue la página. Apagada por defecto:
+    /// encenderla monta `VoiceProcessingIO` al abrir el micro y cuesta 200–500 ms de arranque.
+    private var voiceProcessing = false
     /// Cada arranque y cada parada la suben. La página repite el número en cada mensaje y
     /// aquí se tira lo que venga de una captura que ya no es la de ahora: al cambiar de
     /// idioma quedan paquetes del arranque anterior en el camino.
@@ -59,6 +60,11 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
         configuration.userContentController.add(WeakScriptHandler(self), name: Self.handlerName)
 
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 2, height: 2), configuration: configuration)
+        // Transparente del todo: el teclado va sobre el fondo translúcido de iOS 26 y este
+        // web view, aunque mida 2×2 pt, no debe pintar un cuadrado blanco encima.
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.scrollView.backgroundColor = .clear
         webView.isUserInteractionEnabled = false
         webView.alpha = 0.02
         webView.navigationDelegate = self
@@ -72,7 +78,7 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
     /// La página ya está cargada: el web view y su proceso de WebKit ya están pagados.
     var isLoaded: Bool { loaded }
 
-    func start(voiceProcessing: Bool = true) {
+    func start(voiceProcessing: Bool = false) {
         self.voiceProcessing = voiceProcessing
         capturing = true
         generation += 1
@@ -180,16 +186,18 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
 
     // MARK: - Página
 
-    /// getUserMedia + AudioContext; cada bloque de 2048 muestras va en base64. Si el
-    /// AudioContext no da 16 kHz y da 48, la página baja 3:1 para que al teclado le llegue
-    /// ya el ritmo del reconocedor. La generación la lleva Swift y viaja en cada mensaje: así
-    /// se tira lo que abra un arranque que ya no vale (parar y volver a arrancar mientras
-    /// `getUserMedia` sigue esperando), como en hex (MIT): ios/HEXKeyboard/KeyboardWebCapture.swift.
+    /// getUserMedia + AudioContext; cada bloque de 1024 o 2048 muestras va en base64, según el
+    /// ritmo que dé el AudioContext. Si no da 16 kHz y da 48, la página baja 3:1 para que al
+    /// teclado le llegue ya el ritmo del reconocedor. La generación la lleva Swift y viaja en
+    /// cada mensaje: así se tira lo que abra un arranque que ya no vale (parar y volver a
+    /// arrancar mientras `getUserMedia` sigue esperando), como en hex (MIT):
+    /// ios/HEXKeyboard/KeyboardWebCapture.swift.
     private static let page = """
-    <!doctype html><meta charset="utf-8"><script>
+    <!doctype html><meta charset="utf-8"><style>html,body{background:transparent}</style><script>
     let ctx = null, stream = null, source = null, node = null, gain = null, running = false, current = 0;
     // Los búferes de la conversión se reutilizan entre bloques: uno nuevo en cada
-    // `onaudioprocess` —cada 43 ms— era la mitad del trabajo de la página.
+    // `onaudioprocess` —cada 43–64 ms— era la mitad del trabajo de la página. El tamaño bueno
+    // lo pone el primer bloque, que es el que sabe si tocan 1024 o 2048 muestras.
     let pcm = new Int16Array(2048), bytes = new Uint8Array(pcm.buffer);
     // Las 0–2 muestras que sobran al bajar de 48 a 16 kHz pasan al bloque siguiente.
     let pending = new Float32Array(0), pendingCount = 0;
@@ -203,7 +211,7 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
       if (s) s.getTracks().forEach((t) => t.stop());
       if (c) { try { c.close(); } catch (e) {} }
     }
-    async function globoStart(gen, voiceProcessing = true) {
+    async function globoStart(gen, voiceProcessing = false) {
       // Un `globoStart` nuevo siempre manda: si esto se fuera con `return` porque ya había
       // uno esperando el micro, `running` se quedaría encendido y la página no volvería a
       // arrancar. El que esperaba ve su `gen` atrás y suelta lo que hubiera abierto.
@@ -211,9 +219,17 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
       running = true;
       pendingCount = 0;
       const stale = () => gen !== current;
-      let s = null, c = null;
+      let s = null, c = null, waking = null;
       try {
         release();
+        // WebKit no siempre deja elegir el ritmo; entonces vale el que dé, y se informa. Se
+        // arma antes de pedir el micro: así su `resume` se cobra en paralelo con la espera
+        // del permiso y no después, que era latencia de arranque de más.
+        try { c = new AudioContext({ sampleRate: 16000 }); } catch (e) { c = new AudioContext(); }
+        // Sin esperarlo todavía: hasta abajo nadie mira el resultado, y sin `catch` un
+        // rechazo se quedaría suelto mientras el micro se abre.
+        if (c.state !== "running") waking = c.resume().catch(() => {});
+        if (stale()) return drop(null, c);
         // Voz procesada, como la de Apple: la supresión de ruido —y la cancelación de eco,
         // que es la que enciende la cadena— dejan la música que se cuela por el micro muy
         // por debajo de la voz, que es lo que miran el VAD y el transcriptor. No evita que
@@ -228,16 +244,17 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
             autoGainControl: false
           }
         });
-        if (stale()) return drop(s, null);
-        // WebKit no siempre deja elegir el ritmo; entonces vale el que dé, y se informa.
-        try { c = new AudioContext({ sampleRate: 16000 }); } catch (e) { c = new AudioContext(); }
-        if (c.state !== "running") { try { await c.resume(); } catch (e) {} }
         if (stale()) return drop(s, c);
+        // El micro ya está abierto: si el contexto seguía parado, aquí se arranca.
+        if (waking) { try { await waking; } catch (e) {} }
+        if (c.state !== "running") { try { await c.resume(); } catch (e) {} }
         stream = s;
         ctx = c;
         source = ctx.createMediaStreamSource(stream);
-        // 2048 muestras: con 1024, a 48 kHz tocaba base64 y postMessage cada 21 ms.
-        node = ctx.createScriptProcessor(2048, 1, 1);
+        // El bloque lo pone el ritmo real: 1024 muestras a 16 kHz son 64 ms —la mitad de
+        // espera para el primer búfer que los 128 ms de 2048—, y a 48 kHz 2048 son 42,7 ms,
+        // que luego bajan 3:1 a 16 kHz. A 48 kHz, 1024 tocaba base64 y postMessage cada 21 ms.
+        node = ctx.createScriptProcessor(ctx.sampleRate <= 24000 ? 1024 : 2048, 1, 1);
         // A cero: `node` tiene que llegar al destino para que lo llamen, pero el micro no
         // debe sonar en el altavoz.
         gain = ctx.createGain();
@@ -245,8 +262,9 @@ final class WebCapture: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMe
         node.onaudioprocess = (event) => {
           if (!running || stale()) return;
           const input = event.inputBuffer.getChannelData(0);
-          // La salida nunca es mayor que la entrada: un búfer sirve para los dos caminos.
-          if (pcm.length < input.length) { pcm = new Int16Array(input.length); bytes = new Uint8Array(pcm.buffer); }
+          // La salida nunca es mayor que la entrada: un búfer sirve para los dos caminos. Se
+          // ajusta al bloque la primera vez —1024 o 2048— y ya no se vuelve a tocar.
+          if (pcm.length !== input.length) { pcm = new Int16Array(input.length); bytes = new Uint8Array(pcm.buffer); }
           let length = input.length;
           if (ctx.sampleRate === 48000) {
             // 3:1 → 16 kHz. El promedio de cada 3 muestras, arrastrando las 0–2 que sobran
