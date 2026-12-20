@@ -289,6 +289,14 @@ final class KeyboardViewController: UIInputViewController {
         case .started(let rate):
             // El micro ya está abierto, que es lo que de verdad cuesta arrancar.
             perf.record(.captureStarted)
+            // A «Escuchando» se pasa aquí y no con el primer bloque de PCM: esperar esos
+            // 43–128 ms después de tener el micro no cambiaba nada y alargaba «Abriendo
+            // micro…».
+            if !captureStarted, state == .starting {
+                captureStarted = true
+                send(.captureStarted)
+                startDisplayLink()
+            }
             guard state == .starting || state == .recording, rate != captureRate else { return }
             // El AudioContext no ha dado los 16 kHz: el medidor y el reconocedor van con el
             // ritmo real, aunque se pierda lo poco que ya se hubiera transcrito.
@@ -336,6 +344,8 @@ final class KeyboardViewController: UIInputViewController {
         if transcriber == nil {
             startTranscriber(rate: captureRate)
         }
+        // Red de seguridad: lo normal es haber pasado a «Escuchando» con `.started`, sin
+        // esperar a que llegue el primer bloque.
         if !captureStarted {
             captureStarted = true
             send(.captureStarted)
