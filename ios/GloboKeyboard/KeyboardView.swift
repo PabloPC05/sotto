@@ -3,27 +3,29 @@ import UIKit
 /// La interfaz del teclado: línea de estado, medidor, tiempo y teclas. Solo UIKit.
 final class KeyboardView: UIView {
     /// Lo que pide medir el teclado: en horizontal el iPhone deja poco alto, así que encoge.
-    static func height(compact: Bool) -> CGFloat { compact ? 156 : 200 }
+    static func height(compact: Bool) -> CGFloat { compact ? 112 : 136 }
 
     /// Las medidas del diseño; las que cambian al girar van por parejas (normal y compacto).
+    /// Todo suma dentro del alto del teclado: margen, estado, medidor, teclas y los dos
+    /// espacios entre filas.
     private enum Metrics {
-        static let hInset: CGFloat = 12
+        static let hInset: CGFloat = 10
         static let hInsetCompact: CGFloat = 8
-        static let vInset: CGFloat = 8
-        static let vInsetCompact: CGFloat = 6
-        static let spacing: CGFloat = 8
-        static let spacingCompact: CGFloat = 6
-        static let keys: CGFloat = 46
-        static let keysCompact: CGFloat = 40
-        static let keyWidth: CGFloat = 44
-        static let doneWidth: CGFloat = 88
-        static let statusMin: CGFloat = 24
-        static let meter: CGFloat = 44
-        static let meterCompact: CGFloat = 38
-        static let meterWidth: CGFloat = 136
+        static let vInset: CGFloat = 6
+        static let vInsetCompact: CGFloat = 4
+        static let spacing: CGFloat = 6
+        static let spacingCompact: CGFloat = 4
+        static let keys: CGFloat = 42
+        static let keysCompact: CGFloat = 36
+        static let keyWidth: CGFloat = 42
+        static let doneWidth: CGFloat = 84
+        static let statusMin: CGFloat = 20
+        static let meter: CGFloat = 30
+        static let meterCompact: CGFloat = 24
+        static let meterWidth: CGFloat = 104
         static let meterMinWidth: CGFloat = 64
-        static let timeWidth: CGFloat = 46
-        static let pillMin: CGFloat = 22
+        static let timeWidth: CGFloat = 44
+        static let pillMin: CGFloat = 20
     }
 
     var onCancel: (() -> Void)?
@@ -77,7 +79,6 @@ final class KeyboardView: UIView {
     private var topInset: NSLayoutConstraint?
     private var bottomInset: NSLayoutConstraint?
     private var keysHeight: NSLayoutConstraint?
-    private var meterHeight: NSLayoutConstraint?
     private var meterRowMin: NSLayoutConstraint?
     /// La tecla principal en «Dictar» (true) o en ✓ (false): lo último que se pintó.
     private var doneResting: Bool?
@@ -137,13 +138,12 @@ final class KeyboardView: UIView {
         timeLabel.text = String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 
-    /// En horizontal el teclado mide 156 pt: el mismo contenido, con menos aire alrededor.
+    /// En horizontal el teclado mide 112 pt: el mismo contenido, con menos aire alrededor.
     func setCompact(_ compact: Bool) {
         guard compact != self.compact else { return }
         self.compact = compact
         column?.spacing = compact ? Metrics.spacingCompact : Metrics.spacing
         keysHeight?.constant = compact ? Metrics.keysCompact : Metrics.keys
-        meterHeight?.constant = compact ? Metrics.meterCompact : Metrics.meter
         meterRowMin?.constant = compact ? Metrics.meterCompact : Metrics.meter
         let horizontal = compact ? Metrics.hInsetCompact : Metrics.hInset
         for inset in columnInsets {
@@ -157,7 +157,7 @@ final class KeyboardView: UIView {
     /// Lo ya entendido con el color del texto y el tramo provisional en gris: el salto de
     /// color dice qué parte todavía puede cambiar.
     private static func attributed(_ live: LiveLine) -> NSAttributedString {
-        let font = UIFont.preferredFont(forTextStyle: .subheadline)
+        let font = UIFont.preferredFont(forTextStyle: .footnote)
         let parts = [(live.finals, UIColor.label), (live.volatile, UIColor.secondaryLabel)]
         let line = NSMutableAttributedString()
         for (text, color) in parts where !text.isEmpty {
@@ -177,8 +177,9 @@ final class KeyboardView: UIView {
         backgroundColor = .clear
         isOpaque = false
 
-        statusLabel.font = .preferredFont(forTextStyle: .subheadline)
+        statusLabel.font = .preferredFont(forTextStyle: .footnote)
         statusLabel.textColor = .secondaryLabel
+        // Se recorta por la cabeza: con poco sitio, lo que interesa son las últimas palabras.
         statusLabel.lineBreakMode = .byTruncatingHead
         statusLabel.numberOfLines = 1
         statusLabel.textAlignment = .natural
@@ -189,7 +190,7 @@ final class KeyboardView: UIView {
         // tienen que caber enteras.
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        timeLabel.font = .monospacedDigitSystemFont(ofSize: 15, weight: .regular)
+        timeLabel.font = .monospacedDigitSystemFont(ofSize: 14, weight: .regular)
         timeLabel.textColor = .secondaryLabel
         timeLabel.text = "0:00"
         timeLabel.textAlignment = .right
@@ -292,9 +293,10 @@ final class KeyboardView: UIView {
             constant: Metrics.vInset
         )
         let keysHeight = keys.heightAnchor.constraint(equalToConstant: Metrics.keys)
-        // La altura del medidor y el mínimo de su fila ceden antes que nada: si la zona
-        // segura o el texto grande aprietan, el ecualizador encoge en vez de romper el marco.
-        let meterHeight = meter.heightAnchor.constraint(equalToConstant: Metrics.meter)
+        // El ecualizador llena su fila, así que el alto que sobra del teclado se lo queda él
+        // en vez de quedarse como aire muerto alrededor. Cede a 999: si la zona segura o el
+        // texto grande aprietan, encoge en vez de romper el marco.
+        let meterHeight = meter.heightAnchor.constraint(equalTo: meterRow.heightAnchor)
         meterHeight.priority = UILayoutPriority(999)
         let meterRowMin = meterRow.heightAnchor.constraint(
             greaterThanOrEqualToConstant: Metrics.meter
@@ -311,7 +313,6 @@ final class KeyboardView: UIView {
         self.topInset = top
         self.bottomInset = bottom
         self.keysHeight = keysHeight
-        self.meterHeight = meterHeight
         self.meterRowMin = meterRowMin
 
         var constraints: [NSLayoutConstraint] = [
@@ -347,7 +348,7 @@ final class KeyboardView: UIView {
         configuration.baseForegroundColor = .label
         configuration.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         if let symbol {
-            configuration.image = Self.symbol(symbol, pointSize: 18, weight: .medium)
+            configuration.image = Self.symbol(symbol, pointSize: 17, weight: .medium)
         }
         if let title {
             configuration.title = title
@@ -365,8 +366,8 @@ final class KeyboardView: UIView {
         configuration.baseBackgroundColor = .systemBlue
         configuration.baseForegroundColor = .white
         configuration.imagePlacement = .leading
-        configuration.imagePadding = 8
-        configuration.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 18)
+        configuration.imagePadding = 6
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 16)
         configuration.titleTextAttributesTransformer = Self.text(.headline, weight: .semibold)
         doneButton.configuration = configuration
         doneButton.translatesAutoresizingMaskIntoConstraints = false
@@ -382,11 +383,11 @@ final class KeyboardView: UIView {
         doneResting = resting
         if resting {
             doneButton.configuration?.title = "Dictar"
-            doneButton.configuration?.image = Self.symbol("mic.fill", pointSize: 18, weight: .semibold)
+            doneButton.configuration?.image = Self.symbol("mic.fill", pointSize: 17, weight: .semibold)
             doneButton.accessibilityLabel = "Dictar"
         } else {
             doneButton.configuration?.title = nil
-            doneButton.configuration?.image = Self.symbol("checkmark", pointSize: 20, weight: .bold)
+            doneButton.configuration?.image = Self.symbol("checkmark", pointSize: 17, weight: .bold)
             doneButton.accessibilityLabel = "Terminar y escribir"
         }
     }
@@ -395,12 +396,13 @@ final class KeyboardView: UIView {
     /// de vidrio como las teclas, y escondida hasta que la máquina diga que viene al caso.
     private func styleAction(_ button: UIButton, title: String, label: String, action: Selector) {
         // El aire va dentro del botón y el ancho lo pone el texto: con la fuente escalable y
-        // un ancho fijo, «Abrir Sotto» a tamaño grande se salía de los 84 pt.
+        // un ancho fijo, «Abrir Sotto» a tamaño grande se salía de los 84 pt. Va justo para
+        // que la fila de estado quepa en sus 20 pt.
         var configuration = UIButton.Configuration.glass()
         configuration.cornerStyle = .capsule
         configuration.title = title
         configuration.baseForegroundColor = .label
-        configuration.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10)
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 3, leading: 10, bottom: 3, trailing: 10)
         configuration.titleTextAttributesTransformer = Self.text(.caption1, weight: .medium)
         button.configuration = configuration
         button.translatesAutoresizingMaskIntoConstraints = false
@@ -448,8 +450,8 @@ final class KeyboardView: UIView {
         // en cada pasada de composición y no hay por qué rehacer la configuración.
         if returnSymbol != key.symbol {
             returnSymbol = key.symbol
-            returnButton.configuration?.image = Self.symbol(key.symbol, pointSize: 18, weight: .medium)
-                ?? Self.symbol("return", pointSize: 18, weight: .medium)
+            returnButton.configuration?.image = Self.symbol(key.symbol, pointSize: 17, weight: .medium)
+                ?? Self.symbol("return", pointSize: 17, weight: .medium)
         }
         returnButton.accessibilityLabel = key.label
     }
@@ -529,9 +531,9 @@ final class KeyboardView: UIView {
 /// el nivel del núcleo no se vea temblar.
 final class LevelMeterView: UIView {
     /// Cápsulas del ecualizador; se recortan si el hueco no da para todas.
-    private static let peak = 17
-    private static let barWidth: CGFloat = 3.5
-    private static let gap: CGFloat = 4
+    private static let peak = 15
+    private static let barWidth: CGFloat = 3
+    private static let gap: CGFloat = 3.5
     /// En reposo quedan como puntos bajos y suaves, no como una fila apagada.
     private static let restAlpha: CGFloat = 0.3
 
@@ -591,7 +593,7 @@ final class LevelMeterView: UIView {
         }
     }
 
-    /// Las cápsulas que caben de verdad: 17 como mucho, y el grupo va centrado.
+    /// Las cápsulas que caben de verdad: 15 como mucho, y el grupo va centrado.
     private static func barCount(fitting width: CGFloat) -> Int {
         var count = peak
         while count > 3, CGFloat(count) * barWidth + CGFloat(count - 1) * gap > width {
