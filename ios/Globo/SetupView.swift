@@ -181,6 +181,10 @@ struct SetupView: View {
                 Label("Volver al teclado anterior", systemImage: "arrow.uturn.backward")
             }
 
+            Toggle(isOn: $settings.liveTyping) {
+                Label("Escribir mientras hablas", systemImage: "text.cursor")
+            }
+
             Picker(selection: $settings.silenceStopMs) {
                 Text("No").tag(0)
                 Text("1,5 s").tag(1500)
@@ -192,7 +196,7 @@ struct SetupView: View {
         } header: {
             Text("Dictado")
         } footer: {
-            Text("La pastilla ES/EN del teclado cambia el idioma; cada uno necesita su modelo descargado.")
+            Text("La pastilla ES/EN del teclado cambia el idioma; cada uno necesita su modelo descargado. «Escribir mientras hablas» escribe lo que se va entendiendo en el campo; al terminar se cambia por el texto definitivo.")
         }
     }
 
